@@ -30,6 +30,7 @@
 #dsr-cache-modal.dsr-in .dsr-card { transform: translateY(0) scale(1); }
 
 #dsr-cache-modal .dsr-icon {
+  position: relative;
   width: 60px;
   height: 60px;
   border-radius: 18px;
@@ -45,6 +46,29 @@
 @keyframes dsr-pulse {
   0%, 100% { transform: translateY(0); box-shadow: 0 10px 24px rgba(77, 107, 254, 0.35); }
   50% { transform: translateY(-3px); box-shadow: 0 14px 30px rgba(77, 107, 254, 0.5); }
+}
+
+/* 能量环：一个向外扩散的圈，暗示「帮你拦了一下」 */
+#dsr-cache-modal .dsr-icon::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 24px;
+  border: 2px solid rgba(77, 107, 254, 0.5);
+  animation: dsr-ring 2.4s ease-out infinite;
+  pointer-events: none;
+}
+@keyframes dsr-ring {
+  0% { transform: scale(0.9); opacity: 0.7; }
+  100% { transform: scale(1.35); opacity: 0; }
+}
+/* 点头像时开心地跳一下 */
+#dsr-cache-modal .dsr-icon.dsr-joy { animation: dsr-joy 0.52s cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes dsr-joy {
+  0% { transform: translateY(0) scale(1) rotate(0); }
+  35% { transform: translateY(-10px) scale(1.18) rotate(-12deg); }
+  62% { transform: translateY(2px) scale(0.96) rotate(6deg); }
+  100% { transform: translateY(0) scale(1) rotate(0); }
 }
 
 #dsr-cache-modal .dsr-title {
@@ -104,6 +128,19 @@
   border: 1px solid #dfe3ee;
 }
 #dsr-cache-modal .dsr-btn-ghost:hover { background: #f7f8fc; }
+
+/* 点了「不问了」→ 按钮变绿庆祝，给一个明确的「省到了」反馈 */
+#dsr-cache-modal .dsr-btn-primary.dsr-saved-btn {
+  background: linear-gradient(135deg, #10b981, #34d399);
+  box-shadow: 0 8px 22px rgba(16, 185, 129, 0.4);
+  transform: scale(1.04);
+}
+#dsr-cache-modal .dsr-preview { animation: dsr-fade-up 0.4s 0.06s cubic-bezier(0.16, 1, 0.3, 1) both; }
+#dsr-cache-modal .dsr-actions { animation: dsr-fade-up 0.4s 0.14s cubic-bezier(0.16, 1, 0.3, 1) both; }
+@keyframes dsr-fade-up {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 
 /* 首次提示 */
 .dsr-toast {

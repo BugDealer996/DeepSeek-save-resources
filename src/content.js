@@ -123,7 +123,18 @@
         resolve(value);
       }
 
-      overlay.querySelector('.dsr-btn-primary').addEventListener('click', function () { close(true); });
+      var primaryBtn = overlay.querySelector('.dsr-btn-primary');
+      var saving = false;
+      primaryBtn.addEventListener('click', function () {
+        if (settled || saving) return;
+        saving = true;
+        // 小惊喜：按钮变绿说「已省下」，图标开心地跳一下，再关闭
+        primaryBtn.classList.add('dsr-saved-btn');
+        primaryBtn.textContent = '✓ ' + (ZH ? '已省下！' : 'Saved!');
+        var icon = overlay.querySelector('.dsr-icon');
+        if (icon) icon.classList.add('dsr-joy');
+        setTimeout(function () { close(true); }, 520);
+      });
       overlay.querySelector('.dsr-btn-ghost').addEventListener('click', function () { close(false); });
       overlay.addEventListener('click', function (e) { if (e.target === overlay) close(false); });
 

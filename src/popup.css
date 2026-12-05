@@ -15,6 +15,11 @@ body {
   color: #fff;
   display: flex; align-items: center; justify-content: center;
   box-shadow: 0 6px 16px rgba(77, 107, 254, 0.3);
+  animation: dsr-breathe 3.2s ease-in-out infinite;
+}
+@keyframes dsr-breathe {
+  0%, 100% { transform: scale(1) rotate(0); }
+  50% { transform: scale(1.06) rotate(-5deg); }
 }
 .dsr-hero-text h1 { margin: 0 0 3px; font-size: 14px; font-weight: 700; }
 .dsr-hero-text p { margin: 0; font-size: 10.5px; line-height: 1.45; color: #9aa3b8; }
@@ -32,6 +37,13 @@ body {
   line-height: 1;
   color: #4d6bfe;
   letter-spacing: -0.03em;
+  transform-origin: center;
+}
+.dsr-saved-num.bump { animation: dsr-bump 0.42s cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes dsr-bump {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.18); }
+  100% { transform: scale(1); }
 }
 .dsr-saved-label { margin-top: 8px; font-size: 11.5px; color: #6b7280; }
 

@@ -26,6 +26,7 @@
   });
 
   function animateNumber(el, target) {
+    if (!el) return;
     let current = 0;
     const step = Math.max(1, Math.ceil(target / 15));
     const timer = setInterval(function () {
@@ -33,6 +34,10 @@
       if (current >= target) {
         el.textContent = target.toLocaleString();
         clearInterval(timer);
+        if (target > 0) {
+          el.classList.add('bump');
+          setTimeout(function () { el.classList.remove('bump'); }, 500);
+        }
       } else {
         el.textContent = current.toLocaleString();
       }
