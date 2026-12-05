@@ -60,8 +60,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     try {
       switch (msg.type) {
         case 'GET_STATE': {
-          const [settings, stats, cache] = await Promise.all([getSettings(), getStats(), getCache()]);
-          sendResponse({ ok: true, settings, stats, cacheCount: Object.keys(cache).length });
+          const [settings, stats, cache, debug] = await Promise.all([
+            getSettings(), getStats(), getCache(), storageGet('dsr_debug')
+          ]);
+          sendResponse({
+            ok: true,
+            settings,
+            stats,
+            cacheCount: Object.keys(cache).length,
+            debug: debug.dsr_debug || null
+          });
           break;
         }
         case 'SET_SETTINGS': {
@@ -116,6 +124,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           stats.totalRequests += 1;
           await storageSet({ dsr_stats: stats });
           sendResponse({ ok: true, stats });
+          break;
+        }
+        case 'RECORD_DEBUG': {
+          // 保留最近一次被拦截请求的摘要，供弹窗自检（不含完整回答）
+          const prompt = String(msg.prompt || '');
+          await storageSet({
+            dsr_debug: {
+              url: msg.url || '',
+              action: msg.action || 'pass',
+              prompt: prompt.length > 80 ? prompt.slice(0, 80) + '…' : prompt,
+              messages: msg.messages || 0,
+              at: Date.now()
+            }
+          });
+          sendResponse({ ok: true });
           break;
         }
         case 'RECORD_COMPRESSION': {

@@ -14,6 +14,24 @@
     keepRecent: 2, compressRatio: 0.25
   };
 
+  let seenCount = 0;
+  let firstSeen = false;
+
+  /** 页面右下角常驻状态标，实时显示已拦截请求数 */
+  function updateBadge(count) {
+    let badge = document.getElementById('dsr-badge');
+    if (!badge) {
+      badge = document.createElement('div');
+      badge.id = 'dsr-badge';
+      badge.className = 'dsr-badge-fixed';
+      (document.body || document.documentElement).appendChild(badge);
+    }
+    badge.textContent = (LANG === 'zh' ? '⚡ 已拦截 ' : '⚡ Intercepted ') + count;
+    badge.classList.add('dsr-badge-live');
+    clearTimeout(badge._timer);
+    badge._timer = setTimeout(function () { badge.classList.remove('dsr-badge-live'); }, 2200);
+  }
+
   // 加载初始设置
   chrome.runtime.sendMessage({ type: 'GET_STATE' }, function (resp) {
     if (resp && resp.ok && resp.settings) settings = resp.settings;
@@ -181,7 +199,28 @@
     if (event.source !== window || !event.data || event.data.__dsr !== true) return;
 
     if (event.data.type === 'DSR_INTERCEPT') {
-      handleIntercept(event.data);
+      handleIntercept(event.data).catch(function () {
+        // 决策链任何异常都要放行，绝不卡住用户请求
+        window.postMessage({
+          __dsr: true, type: 'DSR_FETCH_RESULT', id: event.data.id, action: 'pass'
+        }, '*');
+      });
+    } else if (event.data.type === 'DSR_REQUEST_SEEN') {
+      // 每次真正拦截到聊天请求都计数、记录，并在页面上可见
+      seenCount += 1;
+      updateBadge(seenCount);
+      sendToBg({ type: 'RECORD_REQUEST' });
+      sendToBg({
+        type: 'RECORD_DEBUG',
+        url: event.data.url || '',
+        action: event.data.action || 'pass',
+        prompt: event.data.prompt || '',
+        messages: event.data.messages || 0
+      });
+      if (!firstSeen) {
+        firstSeen = true;
+        showToast(LANG === 'zh' ? '已接管 DeepSeek 请求 ✓' : 'DeepSeek requests intercepted ✓', true);
+      }
     } else if (event.data.type === 'DSR_CACHE_RESPONSE') {
       const d = event.data;
       const tokens = S ? S.estimateTokens((d.response && d.response.content) || '') : 0;

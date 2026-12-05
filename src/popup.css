@@ -106,6 +106,18 @@ body {
 
 .dsr-cache-note { font-size: 10.5px; color: #b6bdcc; text-align: center; margin-top: 12px; }
 
+.dsr-debug-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: #fbfcff;
+  border: 1px solid #e8ebf5;
+  border-radius: 10px;
+}
+
+.dsr-debug-head { font-size: 10px; font-weight: 700; color: #9aa3b8; letter-spacing: 0.05em; margin-bottom: 5px; }
+.dsr-debug-body { font-size: 10.5px; line-height: 1.6; color: #6b7280; word-break: break-all; }
+.dsr-debug-body.dsr-debug-ok { color: #4d6bfe; }
+
 .dsr-footer { display: flex; gap: 8px; margin-top: 16px; }
 
 .dsr-footer button {

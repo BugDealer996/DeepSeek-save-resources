@@ -39,6 +39,31 @@
 
     const note = document.getElementById('dsr-cache-note');
     note.textContent = (resp.cacheCount || 0) + ' ' + T('cacheCount');
+
+    // 自检信息：让用户直接看到插件是否真的拦截到了请求
+    const isZh = window.DSR_I18N.lang === 'zh';
+    const head = document.getElementById('dsr-debug-head');
+    const body = document.getElementById('dsr-debug');
+    head.textContent = isZh ? '最近拦截（自检）' : 'LAST INTERCEPT (SELF-CHECK)';
+    const dbg = resp.debug;
+    if (!dbg) {
+      body.textContent = isZh
+        ? '尚未捕获请求。请在 DeepSeek 网页发送一条消息后重新打开本面板。'
+        : 'No request captured yet. Send a message on DeepSeek, then reopen this panel.';
+      body.classList.remove('dsr-debug-ok');
+    } else {
+      const ago = Math.max(0, Math.round((Date.now() - (dbg.at || 0)) / 1000));
+      const action = dbg.action === 'cache'
+        ? (isZh ? '使用缓存' : 'cache hit')
+        : (isZh ? '正常转发' : 'forwarded');
+      body.style.whiteSpace = 'pre-wrap';
+      body.textContent =
+        (isZh ? '时间：' : 'Time: ') + ago + (isZh ? ' 秒前' : 's ago') + '  ·  ' +
+        (isZh ? '处理：' : 'Action: ') + action + '  ·  ' +
+        (isZh ? '消息数：' : 'Messages: ') + (dbg.messages || 0) + '\n' +
+        (dbg.prompt ? (isZh ? '提问：' : 'Prompt: ') + dbg.prompt : (isZh ? '（无提问内容）' : '(no prompt)'));
+      body.classList.add('dsr-debug-ok');
+    }
   });
 
   function animateNumber(id, target) {

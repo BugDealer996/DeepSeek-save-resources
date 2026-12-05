@@ -194,6 +194,33 @@
 .dsr-toast.dsr-toast-in { opacity: 1; transform: translateY(0); }
 .dsr-toast.dsr-toast-accent { border-left-color: #10b981; }
 
+/* 常驻拦截状态标（左下角，可确认插件是否真的在工作） */
+.dsr-badge-fixed {
+  position: fixed;
+  left: 18px;
+  bottom: 18px;
+  z-index: 2147483645;
+  background: rgba(255, 255, 255, 0.94);
+  color: #4d6bfe;
+  border: 1px solid #dde4ff;
+  border-radius: 999px;
+  padding: 7px 13px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  box-shadow: 0 4px 16px rgba(29, 47, 92, 0.1);
+  pointer-events: none;
+  opacity: 0.72;
+  transition: opacity 0.25s ease, transform 0.25s ease, box-shadow 0.25s ease;
+}
+
+.dsr-badge-fixed.dsr-badge-live {
+  opacity: 1;
+  transform: translateY(-3px);
+  box-shadow: 0 8px 24px rgba(77, 107, 254, 0.28);
+}
+
 /* 深色模式适配 */
 @media (prefers-color-scheme: dark) {
   #dsr-cache-modal .dsr-card { background: #1e2130; }
@@ -203,4 +230,5 @@
   #dsr-cache-modal .dsr-preview-text { color: #d1d5e0; }
   #dsr-cache-modal .dsr-btn-ghost { background: #252938; color: #d1d5e0; border-color: #3b4154; }
   .dsr-toast { background: #1e2130; color: #e8eaf2; border-color: #34394b; border-left-color: #4d6bfe; }
+  .dsr-badge-fixed { background: rgba(30, 33, 48, 0.94); color: #8ea3ff; border-color: #3b4366; }
 }
