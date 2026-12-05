@@ -14,9 +14,19 @@
   var origFetch = window.fetch.bind(window);
   var origXhrOpen = XMLHttpRequest.prototype.open;
   var origXhrSend = XMLHttpRequest.prototype.send;
+  // pending: id -> { resolve, timer }
   var pending = new Map();
   var seq = 0;
-  var TIMEOUT_MS = 6000;
+  var QUICK_TIMEOUT_MS = 6000;   // 未弹窗时的兜底（防止消息通道故障卡死）
+  var MODAL_TIMEOUT_MS = 300000; // 弹窗打开后：给用户充足时间决定，绝不擅自放行
+
+  function resolvePending(id, result) {
+    var p = pending.get(id);
+    if (!p) return;
+    clearTimeout(p.timer);
+    pending.delete(id);
+    p.resolve(result || { action: 'pass' });
+  }
 
   function post(type, extra) {
     var data = { __dsr: true, type: type };
@@ -267,10 +277,11 @@
   function ask(body, url) {
     return new Promise(function (resolve) {
       var id = 'dsr_' + (++seq) + '_' + Date.now();
-      var timer = setTimeout(function () {
-        if (pending.has(id)) { pending.delete(id); resolve({ action: 'pass' }); }
-      }, TIMEOUT_MS);
-      pending.set(id, function (result) { clearTimeout(timer); resolve(result || { action: 'pass' }); });
+      var p = { resolve: resolve, timer: null };
+      pending.set(id, p);
+      p.timer = setTimeout(function () {
+        resolvePending(id, { action: 'pass' });
+      }, QUICK_TIMEOUT_MS);
       post('DSR_INTERCEPT', { id: id, body: body, url: url });
     });
   }
@@ -278,8 +289,17 @@
   window.addEventListener('message', function (event) {
     if (event.source !== window || !event.data || event.data.__dsr !== true) return;
     if (event.data.type === 'DSR_FETCH_RESULT') {
-      var resolve = pending.get(event.data.id);
-      if (resolve) { pending.delete(event.data.id); resolve(event.data); }
+      resolvePending(event.data.id, event.data);
+    } else if (event.data.type === 'DSR_MODAL_OPEN') {
+      // content.js 弹窗已出现：把兜底超时延长到 5 分钟。
+      // 在用户明确点「继续问 / 不问了」之前，绝不因为超时而擅自把请求发出去。
+      var p = pending.get(event.data.id);
+      if (p) {
+        clearTimeout(p.timer);
+        p.timer = setTimeout(function () {
+          resolvePending(event.data.id, { action: 'pass' });
+        }, MODAL_TIMEOUT_MS);
+      }
     }
   });
 
@@ -301,32 +321,38 @@
       return origFetch(input, init);
     }
 
-    try {
-      var decision = await ask(body, url);
-      notifySeen(body, url, decision);
+    // 先等到用户的明确决定；拿不到决定时才按「继续问」处理。
+    var decision;
+    try { decision = await ask(body, url); }
+    catch (err) { decision = { action: 'pass' }; }
+    notifySeen(body, url, decision);
 
-      if (decision.action === 'cache' && decision.entry) {
+    // 用户选择「不问了」：绝不允许降级为真实请求。
+    // 即使伪造响应出错，也返回一个安全空响应，绝不调用 origFetch。
+    if (decision.action === 'cache' && decision.entry) {
+      try {
         return cachedResponse(decision.entry, body);
+      } catch (e) {
+        try { return new Response('', { status: 200 }); }
+        catch (e2) { return { ok: true, status: 200, body: '' }; }
       }
-
-      var nextInit = init || {};
-      if (decision.body && isChatBody(decision.body)) {
-        nextInit = Object.assign({}, init, { body: JSON.stringify(decision.body) });
-      }
-
-      var response = await origFetch(input, nextInit);
-      if (response && response.ok && decision.hash) {
-        try {
-          var clone = response.clone();
-          clone.text().then(function (raw) {
-            saveResponse(raw, body, decision.hash, lastPrompt(body));
-          }).catch(function () { /* ignore */ });
-        } catch (e) { /* ignore */ }
-      }
-      return response;
-    } catch (err) {
-      return origFetch(input, init);
     }
+
+    var nextInit = init || {};
+    if (decision.body && isChatBody(decision.body)) {
+      nextInit = Object.assign({}, init, { body: JSON.stringify(decision.body) });
+    }
+
+    var response = await origFetch(input, nextInit);
+    if (response && response.ok && decision.hash) {
+      try {
+        var clone = response.clone();
+        clone.text().then(function (raw) {
+          saveResponse(raw, body, decision.hash, lastPrompt(body));
+        }).catch(function () { /* ignore */ });
+      } catch (e) { /* ignore */ }
+    }
+    return response;
   };
 
   // ---------- 通道 2：XMLHttpRequest ----------
@@ -359,11 +385,16 @@
       try { return origXhrSend.call(self, payload); } catch (e) { /* ignore */ }
     }
 
-    ask(body, url).then(function (decision) {
+    var decided = null;
+    function proceed(decision) {
+      decided = decision;
       notifySeen(body, url, decision);
 
+      // 用户选择「不问了」：绝不调用 sendOriginal，消息不会被发出去。
+      // 即使伪造响应出错，也绝不降级为真实发送。
       if (decision.action === 'cache' && decision.entry) {
-        fakeXhrResponse(self, decision.entry, body, url);
+        try { fakeXhrResponse(self, decision.entry, body, url); }
+        catch (e) { /* 伪造失败也不发送真实请求 */ }
         return;
       }
 
@@ -383,8 +414,11 @@
       }
 
       sendOriginal(payload);
-    }).catch(function () {
-      sendOriginal(data);
+    }
+    ask(body, url).then(proceed).catch(function () {
+      // 只有完全没拿到决定（通道异常）才按「继续问」放行；
+      // 已决定用缓存的情况绝不走到这里发送。
+      if (!decided || decided.action !== 'cache') sendOriginal(data);
     });
   };
 })();

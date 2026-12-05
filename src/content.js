@@ -170,12 +170,17 @@
       }
 
       if (hit) {
+        // 弹窗出现前先通知 inject.js 延长等待：
+        // 在用户明确选择之前，消息绝对不会被发出去。
+        window.postMessage({ __dsr: true, type: 'DSR_MODAL_OPEN', id: data.id }, '*');
         const useCache = await askUseCache(hit, isSimilar);
         if (useCache) {
-          await sendToBg({ type: 'RECORD_HIT', hash: result.hash });
           result.action = 'cache';
           result.entry = hit;
+          // ① 先把决策发出去（关键：不能 await 后台统计，否则后台卡住会导致超时放行）
           window.postMessage(result, '*');
+          // ② 统计异步进行，即使失败也不影响拦截结果
+          sendToBg({ type: 'RECORD_HIT', hash: result.hash });
           return;
         }
       }
