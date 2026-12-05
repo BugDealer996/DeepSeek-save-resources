@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="DeepSeek Save Resources — 纯本地响应缓存与上下文压缩插件，零 API 调用，零成本，零延迟。">
+  <title>DeepSeek Save Resources</title>
+  <style>
+    :root {
+      --blue: #4d6bfe;
+      --blue-deep: #3a56e8;
+      --blue-soft: #eef2ff;
+      --ink: #1a1a2e;
+      --gray: #6b7280;
+      --gray-light: #9aa3b8;
+      --line: #e8ebf5;
+      --bg: #ffffff;
+      --bg-soft: #f7f9ff;
+      --radius: 18px;
+      --shadow: 0 18px 50px rgba(45, 70, 150, 0.09);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Helvetica Neue", sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+    /* ---------- Nav ---------- */
+    nav {
+      position: sticky; top: 0; z-index: 50;
+      background: rgba(255, 255, 255, 0.82);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid rgba(232, 235, 245, 0.8);
+    }
+    nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 64px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; }
+    .brand-logo {
+      width: 32px; height: 32px; border-radius: 9px;
+      background: linear-gradient(140deg, var(--blue), #6d8bff);
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 4px 10px rgba(77, 107, 254, 0.28);
+    }
+    .brand-logo svg { width: 18px; height: 18px; color: #fff; }
+    .nav-links { display: flex; gap: 26px; align-items: center; }
+    .nav-links a { color: var(--gray); text-decoration: none; font-size: 13px; transition: color 0.2s; }
+    .nav-links a:hover { color: var(--blue); }
+    .nav-cta {
+      background: var(--blue) !important; color: #fff !important;
+      padding: 8px 16px; border-radius: 9px; font-weight: 600;
+      box-shadow: 0 4px 12px rgba(77, 107, 254, 0.24);
+    }
+    .nav-cta:hover { background: var(--blue-deep) !important; color: #fff !important; }
+    @media (max-width: 720px) { .nav-links a:not(.nav-cta) { display: none; } }
+
+    /* ---------- Hero ---------- */
+    .hero {
+      position: relative; overflow: hidden;
+      background:
+        radial-gradient(900px 480px at 78% -10%, rgba(77, 107, 254, 0.10), transparent 60%),
+        radial-gradient(600px 400px at 8% 20%, rgba(109, 139, 255, 0.07), transparent 60%),
+        #fff;
+      padding: 92px 0 84px;
+    }
+    .hero::before {
+      content: ''; position: absolute; inset: 0;
+      background-image: radial-gradient(circle, rgba(77,107,254,0.13) 1px, transparent 1px);
+      background-size: 26px 26px;
+      mask-image: linear-gradient(to bottom, rgba(0,0,0,0.55), transparent 72%);
+      -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,0.55), transparent 72%);
+      pointer-events: none;
+    }
+    .hero .wrap { position: relative; display: grid; grid-template-columns: 1.08fr 0.92fr; gap: 56px; align-items: center; }
+    @media (max-width: 860px) { .hero .wrap { grid-template-columns: 1fr; gap: 42px; } .hero { padding: 64px 0 56px; } }
+
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: var(--blue-soft); color: var(--blue);
+      font-size: 12px; font-weight: 700; letter-spacing: 0.04em;
+      padding: 7px 14px; border-radius: 999px; margin-bottom: 22px;
+    }
+    .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--blue); animation: blink 2s ease-in-out infinite; }
+    @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+    h1 {
+      font-size: clamp(36px, 5vw, 56px); line-height: 1.16; letter-spacing: -0.025em;
+      font-weight: 800; margin-bottom: 20px;
+    }
+    h1 .grad {
+      background: linear-gradient(100deg, var(--blue), #7c93ff);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    .hero-desc { font-size: 17px; color: var(--gray); max-width: 520px; margin-bottom: 30px; line-height: 1.8; }
+    .hero-buttons { display: flex; gap: 12px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 13px 22px; border-radius: 11px; font-size: 14px; font-weight: 650;
+      text-decoration: none; cursor: pointer; border: none; font-family: inherit;
+      transition: transform 0.15s ease, box-shadow 0.2s ease, background 0.2s ease;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn-primary { background: linear-gradient(135deg, var(--blue), #6a86ff); color: #fff; box-shadow: 0 10px 24px rgba(77,107,254,0.28); }
+    .btn-primary:hover { box-shadow: 0 14px 32px rgba(77,107,254,0.42); }
+    .btn-ghost { background: #fff; color: #374151; border: 1px solid var(--line); }
+    .btn-ghost:hover { background: var(--bg-soft); }
+    .hero-note { margin-top: 20px; font-size: 12px; color: var(--gray-light); display: flex; align-items: center; gap: 7px; }
+    .hero-note svg { width: 14px; height: 14px; color: #10b981; }
+
+    /* 浮动演示卡片 */
+    .hero-visual { position: relative; min-height: 340px; display: flex; align-items: center; justify-content: center; }
+    .float-card {
+      background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
+      box-shadow: var(--shadow); padding: 22px; width: 100%; max-width: 420px;
+      animation: float 6s ease-in-out infinite;
+    }
+    @keyframes float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+    .float-card .fc-head { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+    .fc-icon {
+      width: 38px; height: 38px; border-radius: 11px; flex: 0 0 38px;
+      background: linear-gradient(140deg, var(--blue), #6d8bff); color: #fff;
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 6px 14px rgba(77,107,254,0.25);
+    }
+    .fc-icon svg { width: 20px; height: 20px; }
+    .fc-title { font-size: 13px; font-weight: 700; }
+    .fc-sub { font-size: 11px; color: var(--gray-light); }
+    .fc-badge { margin-left: auto; background: #e8faf2; color: #10b981; font-size: 10px; font-weight: 700; padding: 5px 9px; border-radius: 999px; }
+    .fc-line { display: flex; align-items: center; gap: 10px; padding: 11px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
+    .fc-label { color: var(--gray-light); flex: 0 0 78px; font-size: 11px; }
+    .fc-value { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; word-break: break-all; }
+    .fc-bar { height: 6px; background: #eef1f8; border-radius: 999px; overflow: hidden; flex: 1; }
+    .fc-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--blue), #6d8bff); border-radius: 999px; transition: width 1s ease; }
+    .fc-orbit {
+      position: absolute; border-radius: 50%; border: 1px dashed rgba(77,107,254,0.22);
+      animation: spin 26s linear infinite; pointer-events: none;
+    }
+    .fc-orbit.one { width: 420px; height: 420px; }
+    .fc-orbit.two { width: 520px; height: 520px; animation-duration: 38s; animation-direction: reverse; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (max-width: 500px) { .fc-orbit { display: none; } }
+
+    /* ---------- Sections ---------- */
+    section { padding: 88px 0; }
+    section.soft { background: var(--bg-soft); }
+    .sec-head { text-align: center; margin-bottom: 48px; }
+    .sec-kicker { color: var(--blue); font-size: 12px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 12px; }
+    .sec-head h2 { font-size: clamp(26px, 3.5vw, 38px); letter-spacing: -0.02em; margin-bottom: 12px; }
+    .sec-head p { color: var(--gray); font-size: 15px; max-width: 600px; margin: 0 auto; }
+
+    /* Features */
+    .features { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+    @media (max-width: 900px) { .features { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 520px) { .features { grid-template-columns: 1fr; } }
+    .feature {
+      background: #fff; border: 1px solid var(--line); border-radius: 16px;
+      padding: 26px 22px; transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+    }
+    .feature:hover { transform: translateY(-6px); box-shadow: var(--shadow); border-color: rgba(77,107,254,0.28); }
+    .feature-icon {
+      width: 44px; height: 44px; border-radius: 12px; background: var(--blue-soft); color: var(--blue);
+      display: flex; align-items: center; justify-content: center; margin-bottom: 18px;
+    }
+    .feature-icon svg { width: 22px; height: 22px; }
+    .feature h3 { font-size: 16px; margin-bottom: 9px; }
+    .feature p { font-size: 13px; color: var(--gray); line-height: 1.75; }
+
+    /* Demo */
+    .demo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    @media (max-width: 860px) { .demo-grid { grid-template-columns: 1fr; } }
+    .demo-card {
+      background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
+      padding: 26px; box-shadow: 0 8px 30px rgba(45,70,150,0.04);
+    }
+    .demo-card h3 { font-size: 17px; margin-bottom: 6px; display: flex; align-items: center; gap: 9px; }
+    .demo-card h3 .num {
+      width: 24px; height: 24px; border-radius: 7px; background: var(--blue-soft); color: var(--blue);
+      font-size: 12px; display: flex; align-items: center; justify-content: center; font-weight: 800;
+    }
+    .demo-card > p { font-size: 12.5px; color: var(--gray-light); margin-bottom: 16px; }
+    textarea {
+      width: 100%; min-height: 96px; resize: vertical;
+      border: 1px solid var(--line); border-radius: 11px; padding: 12px 14px;
+      font-family: inherit; font-size: 13px; color: var(--ink); background: #fcfdff;
+      outline: none; transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    textarea:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(77,107,254,0.09); }
+    .demo-actions { display: flex; gap: 9px; margin-top: 12px; flex-wrap: wrap; }
+    .demo-actions .btn { padding: 9px 15px; font-size: 12.5px; }
+    .result {
+      margin-top: 14px; border-radius: 11px; padding: 14px;
+      background: #f7f9ff; border: 1px solid var(--line); font-size: 12.5px;
+      display: none; animation: pop 0.3s cubic-bezier(0.16,1,0.3,1);
+    }
+    @keyframes pop { from { opacity: 0; transform: scale(0.97) translateY(5px); } to { opacity: 1; transform: none; } }
+    .result.show { display: block; }
+    .result .r-label { font-size: 10px; font-weight: 800; letter-spacing: 0.08em; color: var(--gray-light); text-transform: uppercase; margin-bottom: 7px; }
+    .result .r-value { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--blue); word-break: break-all; line-height: 1.6; }
+    .result .hit { display: inline-flex; align-items: center; gap: 6px; background: #e8faf2; color: #10b981; font-size: 11px; font-weight: 700; padding: 5px 10px; border-radius: 999px; }
+    .result .ratio { font-size: 26px; font-weight: 800; color: var(--blue); line-height: 1.2; }
+    .result .ratio small { font-size: 13px; }
+    .result p { color: var(--gray); font-size: 12px; margin-top: 6px; }
+
+    /* Steps */
+    .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; counter-reset: step; }
+    @media (max-width: 760px) { .steps { grid-template-columns: 1fr; } }
+    .step { position: relative; padding: 30px 24px 26px; background: #fff; border: 1px solid var(--line); border-radius: 16px; }
+    .step::before {
+      counter-increment: step; content: '0' counter(step);
+      position: absolute; top: 18px; right: 20px; font-size: 32px; font-weight: 800;
+      color: rgba(77,107,254,0.08);
+    }
+    .step h3 { font-size: 16px; margin-bottom: 10px; }
+    .step p { font-size: 13px; color: var(--gray); line-height: 1.75; }
+    .step code {
+      display: inline-block; background: var(--blue-soft); color: var(--blue-deep);
+      padding: 2px 7px; border-radius: 5px; font-size: 12px; margin-top: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    /* FAQ */
+    .faq { max-width: 760px; margin: 0 auto; }
+    details {
+      background: #fff; border: 1px solid var(--line); border-radius: 12px;
+      margin-bottom: 10px; overflow: hidden; transition: border-color 0.2s;
+    }
+    details[open] { border-color: rgba(77,107,254,0.3); }
+    summary {
+      padding: 17px 20px; cursor: pointer; font-size: 14px; font-weight: 600;
+      list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    summary::-webkit-details-marker { display: none; }
+    summary::after { content: '+'; color: var(--blue); font-size: 18px; font-weight: 400; transition: transform 0.2s; }
+    details[open] summary::after { transform: rotate(45deg); }
+    details p { padding: 0 20px 18px; font-size: 13px; color: var(--gray); line-height: 1.8; }
+
+    /* CTA band */
+    .cta-band { text-align: center; padding: 76px 0; background: linear-gradient(135deg, #f4f7ff, #eef2ff); }
+    .cta-band h2 { font-size: clamp(26px, 3.5vw, 36px); margin-bottom: 12px; }
+    .cta-band p { color: var(--gray); font-size: 15px; margin-bottom: 26px; }
+
+    footer { padding: 34px 0; border-top: 1px solid var(--line); text-align: center; }
+    footer p { font-size: 12px; color: var(--gray-light); }
+    footer a { color: var(--blue); text-decoration: none; }
+
+    /* Reveal animation */
+    .reveal { opacity: 0; transform: translateY(18px); transition: opacity 0.6s ease, transform 0.6s cubic-bezier(0.16,1,0.3,1); }
+    .reveal.in { opacity: 1; transform: none; }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="wrap">
+      <div class="brand">
+        <span class="brand-logo">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+        </span>
+        <span id="brand-text">DeepSeek Save Resources</span>
+      </div>
+      <div class="nav-links">
+        <a href="#features" data-i18n="navFeatures">功能</a>
+        <a href="#demo" data-i18n="navDemo">体验</a>
+        <a href="#install" data-i18n="navInstall">安装</a>
+        <a href="#faq" data-i18n="navFaq">问答</a>
+        <a class="nav-cta" href="https://github.com/BugDealer996/DeepSeek-save-resources" target="_blank" rel="noopener" data-i18n="navGithub">GitHub</a>
+      </div>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div class="wrap">
+      <div>
+        <div class="pill"><span class="dot"></span><span data-i18n="heroPill">100% 本地运行 · 零 API 调用</span></div>
+        <h1><span data-i18n="heroTitle1">让每一次</span> <span class="grad" data-i18n="heroTitle2">DeepSeek 提问</span><br><span data-i18n="heroTitle3">都更省一点</span></h1>
+        <p class="hero-desc" data-i18n="heroDesc">响应缓存与上下文压缩，全部在你的浏览器里完成。重复提问直接命中缓存，长对话自动压缩成摘要——不消耗额外额度，不上传任何数据。</p>
+        <div class="hero-buttons">
+          <a class="btn btn-primary" href="#install">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 21h14"/></svg>
+            <span data-i18n="heroCta">获取插件</span>
+          </a>
+          <a class="btn btn-ghost" href="https://github.com/BugDealer996/DeepSeek-save-resources" target="_blank" rel="noopener">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.49v-1.9c-2.78.62-3.37-1.2-3.37-1.2-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.36 1.12 2.94.85.09-.66.35-1.12.64-1.38-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.8-4.57 5.05.36.32.68.94.68 1.9v2.82c0 .27.18.6.69.49A10.26 10.26 0 0 0 22 12.25C22 6.58 17.52 2 12 2z"/></svg>
+            <span data-i18n="heroGithub">查看源码</span>
+          </a>
+        </div>
+        <div class="hero-note">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+          <span data-i18n="heroNote">无需账号 · 无需密钥 · 隐私数据永不离开浏览器</span>
+        </div>
+      </div>
+
+      <div class="hero-visual">
+        <div class="fc-orbit one"></div>
+        <div class="fc-orbit two"></div>
+        <div class="float-card">
+          <div class="fc-head">
+            <div class="fc-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></div>
+            <div>
+              <div class="fc-title" data-i18n="fcTitle">缓存命中</div>
+              <div class="fc-sub" data-i18n="fcSub">SHA-256 · 精确匹配</div>
+            </div>
+            <span class="fc-badge" id="fc-badge">CACHE HIT</span>
+          </div>
+          <div class="fc-line"><span class="fc-label" data-i18n="fcPrompt">提问</span><span class="fc-value" data-i18n="fcPromptValue">解释一下 TextRank 算法</span></div>
+          <div class="fc-line"><span class="fc-label" data-i18n="fcHash">哈希</span><span class="fc-value">8f3c…a91d</span></div>
+          <div class="fc-line"><span class="fc-label" data-i18n="fcQuota">额度消耗</span><span class="fc-bar"><i style="width:4%"></i></span><span class="fc-value" style="color:#10b981">0</span></div>
+          <div class="fc-line"><span class="fc-label" data-i18n="fcCompress">压缩</span><span class="fc-bar"><i style="width:72%"></i></span><span class="fc-value" id="fc-ratio">−72%</span></div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <section id="features">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <div class="sec-kicker" data-i18n="featureKicker">WHY IT WORKS</div>
+        <h2 data-i18n="featureTitle">四层设计，省得明明白白</h2>
+        <p data-i18n="featureDesc">不依赖任何外部 API，所有优化都在浏览器本地完成。轻量、快速、可随时关闭。</p>
+      </div>
+      <div class="features">
+        <div class="feature reveal">
+          <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg></div>
+          <h3 data-i18n="f1Title">精确响应缓存</h3>
+          <p data-i18n="f1Desc">对 prompt 计算 SHA-256，命中本地缓存时弹窗询问：直接使用缓存，还是照常重新发送。零网络请求。</p>
+        </div>
+        <div class="feature reveal">
+          <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7"/></svg></div>
+          <h3 data-i18n="f2Title">上下文摘要压缩</h3>
+          <p data-i18n="f2Desc">较早的对话轮次用 TextRank + TF-IDF + MMR 抽取式摘要替代原文，直接减少每次请求的 token 量。</p>
+        </div>
+        <div class="feature reveal">
+          <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
+          <h3 data-i18n="f3Title">纯本地 · 零成本</h3>
+          <p data-i18n="f3Desc">不需要 API Key，不上传对话内容，不产生任何额外费用。缓存与统计只存在 chrome.storage.local。</p>
+        </div>
+        <div class="feature reveal">
+          <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 0 20M12 2a15.3 15.3 0 0 0 0 20"/></svg></div>
+          <h3 data-i18n="f4Title">中英双语自动切换</h3>
+          <p data-i18n="f4Desc">网页与插件都在运行时检测系统语言：中文环境显示中文，英文环境显示英文，无需手动设置。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="demo" class="soft">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <div class="sec-kicker" data-i18n="demoKicker">TRY IT LIVE</div>
+        <h2 data-i18n="demoTitle">亲手感受一下</h2>
+        <p data-i18n="demoDesc">下面的演示直接运行插件里的真实算法，数据与算法均不离开你的浏览器。</p>
+      </div>
+      <div class="demo-grid">
+        <div class="demo-card reveal">
+          <h3><span class="num">1</span><span data-i18n="hashDemoTitle">SHA-256 精确缓存</span></h3>
+          <p data-i18n="hashDemoDesc">输入同一段文字两次，看看第二次会发生什么。</p>
+          <textarea id="hash-input" data-i18n-ph="hashPlaceholder" placeholder="输入一个问题，例如：解释一下 TextRank 算法">解释一下 TextRank 算法</textarea>
+          <div class="demo-actions">
+            <button class="btn btn-primary" id="hash-send" data-i18n="hashSend">发送请求</button>
+            <button class="btn btn-ghost" id="hash-reset" data-i18n="hashReset">重置</button>
+          </div>
+          <div class="result" id="hash-result">
+            <div class="r-label" data-i18n="hashResultLabel">计算结果</div>
+            <div class="r-value" id="hash-value"></div>
+            <div id="hash-hit" style="margin-top:10px"></div>
+          </div>
+        </div>
+
+        <div class="demo-card reveal">
+          <h3><span class="num">2</span><span data-i18n="compressDemoTitle">本地抽取式摘要</span></h3>
+          <p data-i18n="compressDemoDesc">粘贴一段长文本，点击压缩，观察 TextRank 如何保留关键句子。</p>
+          <textarea id="compress-input" data-i18n-ph="compressPlaceholder" placeholder="粘贴一段长文本…">DeepSeek 是一款强大的语言模型。它可以帮助用户完成各种任务。响应缓存可以减少重复请求。上下文压缩能够降低 token 消耗。本地摘要算法无需调用 API。这些功能组合起来非常实用。精确匹配是 MVP 的首选方案。抽取式摘要保留原文中的关键句子。整个处理过程在浏览器本地完成。</textarea>
+          <div class="demo-actions">
+            <button class="btn btn-primary" id="compress-run" data-i18n="compressRun">压缩文本</button>
+          </div>
+          <div class="result" id="compress-result">
+            <div class="r-label" data-i18n="compressResultLabel">压缩结果</div>
+            <div class="ratio" id="compress-ratio">−0%</div>
+            <p id="compress-detail" style="margin-top:8px;line-height:1.7"></p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="install">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <div class="sec-kicker" data-i18n="installKicker">GET STARTED</div>
+        <h2 data-i18n="installTitle">三步开始省额度</h2>
+        <p data-i18n="installDesc">无需编译，无需命令行，直接在 Chrome 中加载即可。</p>
+      </div>
+      <div class="steps">
+        <div class="step reveal">
+          <h3 data-i18n="s1Title">下载扩展</h3>
+          <p data-i18n="s1Desc">从 GitHub 仓库下载源码压缩包并解压，得到包含 manifest.json 的项目文件夹。</p>
+          <code>DeepSeek-save-resources/</code>
+        </div>
+        <div class="step reveal">
+          <h3 data-i18n="s2Title">加载到 Chrome</h3>
+          <p data-i18n="s2Desc">打开 <b>chrome://extensions</b>，开启「开发者模式」，点击「加载已解压的扩展程序」，选择项目文件夹。</p>
+          <code>chrome://extensions → Developer mode</code>
+        </div>
+        <div class="step reveal">
+          <h3 data-i18n="s3Title">正常使用 DeepSeek</h3>
+          <p data-i18n="s3Desc">访问 chat.deepseek.com 开始对话。缓存命中时会弹出确认框，上下文压缩在后台自动完成。</p>
+          <code>chat.deepseek.com</code>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="soft" id="faq">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <div class="sec-kicker" data-i18n="faqKicker">GOOD TO KNOW</div>
+        <h2 data-i18n="faqTitle">常见问题</h2>
+      </div>
+      <div class="faq reveal">
+        <details open>
+          <summary data-i18n="q1">缓存能解决额度紧张吗？</summary>
+          <p data-i18n="a1">缓存只能命中高度重复的请求，是低成本辅助手段，无法替代额度本身。它最适合反复调试同一段 prompt、多次查询同一固定事实的场景。</p>
+        </details>
+        <details>
+          <summary data-i18n="q2">压缩会改变我的回答质量吗？</summary>
+          <p data-i18n="a2">压缩只作用于较早的轮次，最近 2 轮原文完整保留。摘要采用抽取式算法——从原文挑选关键句子，不会编造新内容。你可以在插件弹窗中随时关闭压缩。</p>
+        </details>
+        <details>
+          <summary data-i18n="q3">我的对话数据会被上传吗？</summary>
+          <p data-i18n="a3">不会。缓存存在 chrome.storage.local，摘要在浏览器内用纯 JS 算法计算。插件不请求任何第三方服务，也不需要 API Key。</p>
+        </details>
+        <details>
+          <summary data-i18n="q4">支持哪些语言？</summary>
+          <p data-i18n="a4">网页和插件都会在运行时检测系统语言，中文环境显示中文，英文环境显示英文。摘要算法对中文采用字级 n-gram，对英文采用单词级处理。</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <div class="cta-band">
+    <div class="wrap reveal">
+      <h2 data-i18n="ctaTitle">开源、免费、即刻可用</h2>
+      <p data-i18n="ctaDesc">觉得有用？去 GitHub 点个 Star，或提交你的想法。</p>
+      <a class="btn btn-primary" href="https://github.com/BugDealer996/DeepSeek-save-resources" target="_blank" rel="noopener" data-i18n="ctaBtn">访问 GitHub 仓库</a>
+    </div>
+  </div>
+
+  <footer>
+    <div class="wrap">
+      <p>DeepSeek Save Resources · MIT License · <a href="https://github.com/BugDealer996" target="_blank" rel="noopener">BugDealer996</a></p>
+    </div>
+  </footer>
+
+  <script src="../src/i18n.js"></script>
+  <script src="../src/summarizer.js"></script>
+  <script>
+    (function () {
+      'use strict';
+      const lang = (window.DSR_I18N && window.DSR_I18N.lang) || 'en';
+      const zh = lang === 'zh';
+
+      const SITE = {
+        navFeatures: ['功能', 'Features'], navDemo: ['体验', 'Demo'], navInstall: ['安装', 'Install'],
+        navFaq: ['问答', 'FAQ'], navGithub: ['GitHub', 'GitHub'],
+        heroPill: ['100% 本地运行 · 零 API 调用', '100% on-device · Zero API calls'],
+        heroTitle1: ['让每一次', 'Make every'], heroTitle2: ['DeepSeek 提问', 'DeepSeek prompt'],
+        heroTitle3: ['都更省一点', 'count'],
+        heroDesc: [
+          '响应缓存与上下文压缩，全部在你的浏览器里完成。重复提问直接命中缓存，长对话自动压缩成摘要——不消耗额外额度，不上传任何数据。',
+          'Response cache and context compression, all in your browser. Repeat prompts hit the local cache; long conversations are compressed into summaries — no extra quota, no data uploads.'
+        ],
+        heroCta: ['获取插件', 'Get the extension'], heroGithub: ['查看源码', 'View source'],
+        heroNote: ['无需账号 · 无需密钥 · 隐私数据永不离开浏览器', 'No account · No API key · Your data never leaves the browser'],
+        fcTitle: ['缓存命中', 'Cache hit'], fcSub: ['SHA-256 · 精确匹配', 'SHA-256 · Exact match'],
+        fcPrompt: ['提问', 'Prompt'], fcPromptValue: ['解释一下 TextRank 算法', 'Explain TextRank in simple terms'],
+        fcHash: ['哈希', 'Hash'], fcQuota: ['额度消耗', 'Quota used'], fcCompress: ['压缩', 'Compression'],
+        featureKicker: ['WHY IT WORKS', 'WHY IT WORKS'],
+        featureTitle: ['四层设计，省得明明白白', 'Four layers of savings'],
+        featureDesc: ['不依赖任何外部 API，所有优化都在浏览器本地完成。轻量、快速、可随时关闭。', 'No external APIs. Every optimization runs locally in your browser. Lightweight, fast, and easy to turn off.'],
+        f1Title: ['精确响应缓存', 'Exact response cache'],
+        f1Desc: ['对 prompt 计算 SHA-256，命中本地缓存时弹窗询问：直接使用缓存，还是照常重新发送。零网络请求。', 'SHA-256 hashing of prompts. On a hit, a popup asks you to use the cache or resend anyway. Zero network requests.'],
+        f2Title: ['上下文摘要压缩', 'Context summary compression'],
+        f2Desc: ['较早的对话轮次用 TextRank + TF-IDF + MMR 抽取式摘要替代原文，直接减少每次请求的 token 量。', 'Older turns are replaced with extractive summaries (TextRank + TF-IDF + MMR), cutting tokens per request.'],
+        f3Title: ['纯本地 · 零成本', 'On-device · Zero cost'],
+        f3Desc: ['不需要 API Key，不上传对话内容，不产生任何额外费用。缓存与统计只存在 chrome.storage.local。', 'No API key, no uploads, no extra cost. Cache and stats live only in chrome.storage.local.'],
+        f4Title: ['中英双语自动切换', 'Auto bilingual UI'],
+        f4Desc: ['网页与插件都在运行时检测系统语言：中文环境显示中文，英文环境显示英文，无需手动设置。', 'Both the site and the extension detect system language at runtime — Chinese or English, no manual setup.'],
+        demoKicker: ['TRY IT LIVE', 'TRY IT LIVE'], demoTitle: ['亲手感受一下', 'Try it yourself'],
+        demoDesc: ['下面的演示直接运行插件里的真实算法，数据与算法均不离开你的浏览器。', 'These demos run the extension\'s real algorithms. Nothing leaves your browser.'],
+        hashDemoTitle: ['SHA-256 精确缓存', 'SHA-256 exact cache'],
+        hashDemoDesc: ['输入同一段文字两次，看看第二次会发生什么。', 'Enter the same text twice and see what happens the second time.'],
+        hashPlaceholder: ['输入一个问题，例如：解释一下 TextRank 算法', 'Type a question, e.g. Explain TextRank in simple terms'],
+        hashSend: ['发送请求', 'Send request'], hashReset: ['重置', 'Reset'],
+        hashResultLabel: ['计算结果', 'Result'],
+        compressDemoTitle: ['本地抽取式摘要', 'Local extractive summary'],
+        compressDemoDesc: ['粘贴一段长文本，点击压缩，观察 TextRank 如何保留关键句子。', 'Paste a long text, hit compress, and watch TextRank keep the key sentences.'],
+        compressPlaceholder: ['粘贴一段长文本…', 'Paste a long text here…'],
+        compressRun: ['压缩文本', 'Compress text'], compressResultLabel: ['压缩结果', 'Result'],
+        installKicker: ['GET STARTED', 'GET STARTED'], installTitle: ['三步开始省额度', 'Start saving in 3 steps'],
+        installDesc: ['无需编译，无需命令行，直接在 Chrome 中加载即可。', 'No build step, no command line — just load it in Chrome.'],
+        s1Title: ['下载扩展', 'Download the extension'],
+        s1Desc: ['从 GitHub 仓库下载源码压缩包并解压，得到包含 manifest.json 的项目文件夹。', 'Download the source ZIP from GitHub and unzip it to get the folder with manifest.json.'],
+        s2Title: ['加载到 Chrome', 'Load in Chrome'],
+        s2Desc: ['打开 chrome://extensions，开启「开发者模式」，点击「加载已解压的扩展程序」，选择项目文件夹。', 'Open chrome://extensions, enable Developer mode, click "Load unpacked", and select the project folder.'],
+        s3Title: ['正常使用 DeepSeek', 'Use DeepSeek as usual'],
+        s3Desc: ['访问 chat.deepseek.com 开始对话。缓存命中时会弹出确认框，上下文压缩在后台自动完成。', 'Visit chat.deepseek.com and chat. A popup appears on cache hits; compression runs automatically in the background.'],
+        faqKicker: ['GOOD TO KNOW', 'GOOD TO KNOW'], faqTitle: ['常见问题', 'FAQ'],
+        q1: ['缓存能解决额度紧张吗？', 'Can caching solve quota limits?'],
+        a1: ['缓存只能命中高度重复的请求，是低成本辅助手段，无法替代额度本身。它最适合反复调试同一段 prompt、多次查询同一固定事实的场景。', 'Caching only hits highly repetitive requests. It is a low-cost aid, not a quota replacement. It works best when debugging the same prompt or looking up the same fact repeatedly.'],
+        q2: ['压缩会改变我的回答质量吗？', 'Does compression affect answer quality?'],
+        a2: ['压缩只作用于较早的轮次，最近 2 轮原文完整保留。摘要采用抽取式算法——从原文挑选关键句子，不会编造新内容。你可以在插件弹窗中随时关闭压缩。', 'Only older turns are compressed; the latest 2 turns stay intact. The extractive algorithm picks real sentences from your text — it never invents content. You can disable compression anytime in the extension popup.'],
+        q3: ['我的对话数据会被上传吗？', 'Is my conversation data uploaded?'],
+        a3: ['不会。缓存存在 chrome.storage.local，摘要在浏览器内用纯 JS 算法计算。插件不请求任何第三方服务，也不需要 API Key。', 'No. Caches live in chrome.storage.local and summaries are computed with pure JavaScript in your browser. The extension makes no third-party requests and needs no API key.'],
+        q4: ['支持哪些语言？', 'Which languages are supported?'],
+        a4: ['网页和插件都会在运行时检测系统语言，中文环境显示中文，英文环境显示英文。摘要算法对中文采用字级 n-gram，对英文采用单词级处理。', 'Both the site and extension detect system language at runtime. The summarizer uses character n-grams for Chinese and word tokens for English.'],
+        ctaTitle: ['开源、免费、即刻可用', 'Open source, free, ready to use'],
+        ctaDesc: ['觉得有用？去 GitHub 点个 Star，或提交你的想法。', 'Find it useful? Star it on GitHub or share your ideas.'],
+        ctaBtn: ['访问 GitHub 仓库', 'Visit the GitHub repo']
+      };
+
+      document.querySelectorAll('[data-i18n]').forEach(function (el) {
+        const pair = SITE[el.getAttribute('data-i18n')];
+        if (pair) el.textContent = pair[zh ? 0 : 1];
+      });
+      document.querySelectorAll('[data-i18n-ph]').forEach(function (el) {
+        const pair = SITE[el.getAttribute('data-i18n-ph')];
+        if (pair) el.placeholder = pair[zh ? 0 : 1];
+      });
+      document.documentElement.lang = zh ? 'zh-CN' : 'en';
+      document.getElementById('fc-badge').textContent = zh ? '缓存命中' : 'CACHE HIT';
+
+      /* --- 演示 1：SHA-256 --- */
+      const hashInput = document.getElementById('hash-input');
+      const hashResult = document.getElementById('hash-result');
+      const hashValue = document.getElementById('hash-value');
+      const hashHit = document.getElementById('hash-hit');
+      const seen = new Map();
+
+      async function digest(text) {
+        const bytes = new TextEncoder().encode(text);
+        const buf = await crypto.subtle.digest('SHA-256', bytes);
+        return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+      }
+
+      document.getElementById('hash-send').addEventListener('click', async function () {
+        const text = hashInput.value.trim();
+        if (!text) return;
+        const hex = await digest(text);
+        hashValue.textContent = hex;
+        const hit = seen.has(hex);
+        seen.set(hex, (seen.get(hex) || 0) + 1);
+        hashHit.innerHTML = hit
+          ? '<span class="hit">⚡ ' + (zh ? '缓存命中 · 来自缓存 · 零额度消耗' : 'CACHE HIT · From cache · zero quota used') + '</span>'
+          : '<span style="color:#9aa3b8;font-size:12px">' + (zh ? '首次请求 · 结果已缓存' : 'First request · result cached') + '</span>';
+        hashResult.classList.remove('show');
+        void hashResult.offsetWidth;
+        hashResult.classList.add('show');
+      });
+
+      document.getElementById('hash-reset').addEventListener('click', function () {
+        seen.clear();
+        hashResult.classList.remove('show');
+      });
+
+      /* --- 演示 2：抽取式摘要 --- */
+      document.getElementById('compress-run').addEventListener('click', function () {
+        const text = document.getElementById('compress-input').value.trim();
+        if (!text) return;
+        const out = window.DSR_SUMMARIZER.summarize(text, { ratio: 0.35 });
+        const before = window.DSR_SUMMARIZER.estimateTokens(text);
+        const after = window.DSR_SUMMARIZER.estimateTokens(out);
+        const saved = before ? Math.max(0, Math.round((1 - after / before) * 100)) : 0;
+        document.getElementById('compress-ratio').textContent = '−' + saved + '%';
+        document.getElementById('compress-detail').textContent =
+          (zh ? '压缩前 ' : 'Before: ') + before + (zh ? ' tokens → 压缩后 ' : ' tokens → After: ') + after +
+          (zh ? ' tokens。摘要：' : ' tokens. Summary: ') + out;
+        const r = document.getElementById('compress-result');
+        r.classList.remove('show');
+        void r.offsetWidth;
+        r.classList.add('show');
+      });
+
+      /* --- 滚动出现动画 --- */
+      const observer = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('in');
+            observer.unobserve(entry.target);
+          }
+        });
+      }, { threshold: 0.12 });
+      document.querySelectorAll('.reveal').forEach(function (el) { observer.observe(el); });
+
+      /* --- 浮动卡片数字动画 --- */
+      const target = 72;
+      let current = 0;
+      const timer = setInterval(function () {
+        current += 4;
+        if (current >= target) {
+          document.getElementById('fc-ratio').textContent = '−' + target + '%';
+          clearInterval(timer);
+        } else {
+          document.getElementById('fc-ratio').textContent = '−' + current + '%';
+        }
+      }, 35);
+    })();
+  </script>
+</body>
+</html>

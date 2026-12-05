@@ -1,0 +1,206 @@
+/* DeepSeek Save Resources — 内容脚本 UI 样式（DeepSeek 蓝白极简风） */
+
+#dsr-cache-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.38);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+#dsr-cache-modal.dsr-in { opacity: 1; }
+
+#dsr-cache-modal .dsr-card {
+  width: min(440px, calc(100vw - 40px));
+  background: #fff;
+  border-radius: 18px;
+  padding: 30px 30px 22px;
+  box-shadow: 0 24px 70px rgba(29, 47, 92, 0.22), 0 2px 8px rgba(29, 47, 92, 0.08);
+  transform: translateY(14px) scale(0.96);
+  transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  box-sizing: border-box;
+}
+
+#dsr-cache-modal.dsr-in .dsr-card { transform: translateY(0) scale(1); }
+
+#dsr-cache-modal .dsr-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+#dsr-cache-modal .dsr-spark {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: linear-gradient(140deg, #4d6bfe 0%, #6d8bff 100%);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 18px rgba(77, 107, 254, 0.32);
+  animation: dsr-pulse 2.2s ease-in-out infinite;
+}
+
+@keyframes dsr-pulse {
+  0%, 100% { box-shadow: 0 8px 18px rgba(77, 107, 254, 0.32); }
+  50% { box-shadow: 0 8px 26px rgba(77, 107, 254, 0.55); }
+}
+
+#dsr-cache-modal .dsr-badge {
+  display: inline-block;
+  background: #eef2ff;
+  color: #4d6bfe;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 6px 12px;
+  border-radius: 999px;
+}
+
+#dsr-cache-modal .dsr-title {
+  margin: 0 0 8px;
+  font-size: 21px;
+  font-weight: 700;
+  color: #1a1a2e;
+  line-height: 1.35;
+}
+
+#dsr-cache-modal .dsr-desc {
+  margin: 0 0 18px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: #6b7280;
+}
+
+#dsr-cache-modal .dsr-preview {
+  background: #f7f8fc;
+  border: 1px solid #e8ebf5;
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+}
+
+#dsr-cache-modal .dsr-preview-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #9aa3b8;
+  margin-bottom: 8px;
+  text-transform: uppercase;
+}
+
+#dsr-cache-modal .dsr-preview-text {
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: #374151;
+  max-height: 118px;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+#dsr-cache-modal .dsr-meta {
+  font-size: 12px;
+  color: #4d6bfe;
+  margin-bottom: 20px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#dsr-cache-modal .dsr-meta::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #4d6bfe;
+}
+
+#dsr-cache-modal .dsr-actions {
+  display: flex;
+  gap: 10px;
+}
+
+#dsr-cache-modal .dsr-btn {
+  flex: 1;
+  border: none;
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: transform 0.12s ease, box-shadow 0.18s ease, background 0.18s ease;
+}
+
+#dsr-cache-modal .dsr-btn:active { transform: scale(0.97); }
+
+#dsr-cache-modal .dsr-btn-primary {
+  background: linear-gradient(135deg, #4d6bfe, #5f7bff);
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(77, 107, 254, 0.28);
+}
+
+#dsr-cache-modal .dsr-btn-primary:hover {
+  box-shadow: 0 8px 22px rgba(77, 107, 254, 0.42);
+}
+
+#dsr-cache-modal .dsr-btn-ghost {
+  background: #fff;
+  color: #4b5563;
+  border: 1px solid #dfe3ee;
+}
+
+#dsr-cache-modal .dsr-btn-ghost:hover { background: #f7f8fc; }
+
+#dsr-cache-modal .dsr-brand {
+  text-align: center;
+  margin-top: 18px;
+  font-size: 11px;
+  color: #b6bdcc;
+  letter-spacing: 0.04em;
+}
+
+/* Toast */
+.dsr-toast {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 2147483646;
+  background: #fff;
+  color: #374151;
+  border: 1px solid #e8ebf5;
+  border-left: 3px solid #4d6bfe;
+  border-radius: 10px;
+  padding: 11px 16px;
+  font-size: 13px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  box-shadow: 0 10px 30px rgba(29, 47, 92, 0.14);
+  opacity: 0;
+  transform: translateY(12px);
+  pointer-events: none;
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.dsr-toast.dsr-toast-in { opacity: 1; transform: translateY(0); }
+.dsr-toast.dsr-toast-accent { border-left-color: #10b981; }
+
+/* 深色模式适配 */
+@media (prefers-color-scheme: dark) {
+  #dsr-cache-modal .dsr-card { background: #1e2130; }
+  #dsr-cache-modal .dsr-title { color: #e8eaf2; }
+  #dsr-cache-modal .dsr-desc { color: #a8afbf; }
+  #dsr-cache-modal .dsr-preview { background: #252938; border-color: #34394b; }
+  #dsr-cache-modal .dsr-preview-text { color: #d1d5e0; }
+  #dsr-cache-modal .dsr-btn-ghost { background: #252938; color: #d1d5e0; border-color: #3b4154; }
+  .dsr-toast { background: #1e2130; color: #e8eaf2; border-color: #34394b; border-left-color: #4d6bfe; }
+}

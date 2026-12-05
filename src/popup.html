@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DeepSeek Save Resources</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="dsr-popup">
+    <header class="dsr-header">
+      <div class="dsr-logo">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+        </svg>
+      </div>
+      <div class="dsr-head-text">
+        <h1 data-i18n="extTitle">DeepSeek 节省资源</h1>
+        <p data-i18n="extSubtitle">本地缓存 · 上下文压缩</p>
+      </div>
+      <span class="dsr-status" id="dsr-status" data-i18n="statusOn">运行中</span>
+    </header>
+
+    <section class="dsr-toggles">
+      <label class="dsr-toggle-row">
+        <span class="dsr-toggle-info">
+          <strong data-i18n="cacheEnabled">响应缓存</strong>
+          <small data-i18n="cacheEnabledDesc">相同问题优先使用本地缓存</small>
+        </span>
+        <input type="checkbox" id="dsr-cache-toggle" class="dsr-switch" checked>
+        <span class="dsr-switch-track" aria-hidden="true"></span>
+      </label>
+      <label class="dsr-toggle-row">
+        <span class="dsr-toggle-info">
+          <strong data-i18n="compressEnabled">上下文压缩</strong>
+          <small data-i18n="compressEnabledDesc">自动压缩较早的对话轮次</small>
+        </span>
+        <input type="checkbox" id="dsr-compress-toggle" class="dsr-switch" checked>
+        <span class="dsr-switch-track" aria-hidden="true"></span>
+      </label>
+    </section>
+
+    <section class="dsr-stats">
+      <h2 data-i18n="statsTitle">节省统计</h2>
+      <div class="dsr-stat-grid">
+        <div class="dsr-stat"><b id="dsr-stat-hits">0</b><span data-i18n="statHits">缓存命中</span></div>
+        <div class="dsr-stat"><b id="dsr-stat-saved">0</b><span data-i18n="statSaved">节省 Token</span></div>
+        <div class="dsr-stat"><b id="dsr-stat-comp">0</b><span data-i18n="statCompressed">压缩次数</span></div>
+        <div class="dsr-stat"><b id="dsr-stat-req">0</b><span data-i18n="statRequests">请求总数</span></div>
+      </div>
+      <p class="dsr-cache-note" id="dsr-cache-note"></p>
+    </section>
+
+    <footer class="dsr-footer">
+      <button id="dsr-clear" class="dsr-btn-outline" data-i18n="clearCache">清空缓存</button>
+      <button id="dsr-site" class="dsr-btn-solid" data-i18n="openSite">查看介绍网页</button>
+    </footer>
+    <div class="dsr-powered" data-i18n="poweredBy">纯本地运行 · 零 API 调用</div>
+  </div>
+
+  <script src="i18n.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,138 @@
+/**
+ * background.js — Manifest V3 Service Worker
+ * 职责：本地缓存存储、统计、设置管理。所有数据仅存在 chrome.storage.local。
+ */
+
+'use strict';
+
+const DEFAULT_SETTINGS = {
+  enabled: true,
+  cacheEnabled: true,
+  compressEnabled: true,
+  keepRecent: 2,
+  compressRatio: 0.25
+};
+
+const DEFAULT_STATS = {
+  totalRequests: 0,
+  cacheHits: 0,
+  tokensSaved: 0,
+  compressions: 0,
+  tokensCompressed: 0
+};
+
+const MAX_CACHE_ENTRIES = 500;
+
+function storageGet(keys) {
+  return new Promise(resolve => chrome.storage.local.get(keys, resolve));
+}
+
+function storageSet(obj) {
+  return new Promise(resolve => chrome.storage.local.set(obj, resolve));
+}
+
+async function getSettings() {
+  const { dsr_settings } = await storageGet('dsr_settings');
+  return { ...DEFAULT_SETTINGS, ...(dsr_settings || {}) };
+}
+
+async function getStats() {
+  const { dsr_stats } = await storageGet('dsr_stats');
+  return { ...DEFAULT_STATS, ...(dsr_stats || {}) };
+}
+
+async function getCache() {
+  const { dsr_cache } = await storageGet('dsr_cache');
+  return dsr_cache || {};
+}
+
+/** 缓存超出上限时，按创建时间淘汰最旧的条目 */
+async function trimCache(cache) {
+  const entries = Object.entries(cache);
+  if (entries.length <= MAX_CACHE_ENTRIES) return cache;
+  entries.sort((a, b) => (a[1].createdAt || 0) - (b[1].createdAt || 0));
+  const keep = entries.slice(entries.length - MAX_CACHE_ENTRIES);
+  return Object.fromEntries(keep);
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  (async () => {
+    try {
+      switch (msg.type) {
+        case 'GET_STATE': {
+          const [settings, stats, cache] = await Promise.all([getSettings(), getStats(), getCache()]);
+          sendResponse({ ok: true, settings, stats, cacheCount: Object.keys(cache).length });
+          break;
+        }
+        case 'SET_SETTINGS': {
+          const settings = { ...(await getSettings()), ...(msg.settings || {}) };
+          await storageSet({ dsr_settings: settings });
+          sendResponse({ ok: true, settings });
+          break;
+        }
+        case 'CACHE_LOOKUP': {
+          const cache = await getCache();
+          const entry = cache[msg.hash] || null;
+          sendResponse({ ok: true, hit: !!entry, entry });
+          break;
+        }
+        case 'CACHE_SAVE': {
+          const cache = await getCache();
+          const existing = cache[msg.hash];
+          cache[msg.hash] = {
+            prompt: msg.prompt || '',
+            response: msg.response || '',
+            reasoning: msg.reasoning || '',
+            model: msg.model || '',
+            tokens: msg.tokens || 0,
+            createdAt: existing ? existing.createdAt : Date.now(),
+            updatedAt: Date.now(),
+            hits: existing ? existing.hits : 0
+          };
+          await storageSet({ dsr_cache: await trimCache(cache) });
+          sendResponse({ ok: true });
+          break;
+        }
+        case 'CACHE_CLEAR': {
+          await storageSet({ dsr_cache: {}, dsr_stats: DEFAULT_STATS });
+          sendResponse({ ok: true });
+          break;
+        }
+        case 'RECORD_HIT': {
+          const stats = await getStats();
+          stats.cacheHits += 1;
+          const cache = await getCache();
+          if (cache[msg.hash]) {
+            cache[msg.hash].hits = (cache[msg.hash].hits || 0) + 1;
+            stats.tokensSaved += cache[msg.hash].tokens || 0;
+            await storageSet({ dsr_cache: cache });
+          }
+          await storageSet({ dsr_stats: stats });
+          sendResponse({ ok: true, stats });
+          break;
+        }
+        case 'RECORD_REQUEST': {
+          const stats = await getStats();
+          stats.totalRequests += 1;
+          await storageSet({ dsr_stats: stats });
+          sendResponse({ ok: true, stats });
+          break;
+        }
+        case 'RECORD_COMPRESSION': {
+          const stats = await getStats();
+          stats.compressions += 1;
+          stats.tokensCompressed += msg.savedTokens || 0;
+          stats.tokensSaved += msg.savedTokens || 0;
+          await storageSet({ dsr_stats: stats });
+          sendResponse({ ok: true, stats });
+          break;
+        }
+        default:
+          sendResponse({ ok: false, error: 'Unknown message type: ' + msg.type });
+      }
+    } catch (err) {
+      sendResponse({ ok: false, error: String(err && err.message || err) });
+    }
+  })();
+  return true; // 保持通道开放，异步 sendResponse
+});
