@@ -72,6 +72,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           });
           break;
         }
+        case 'PING_TAB': {
+          // 检查当前标签页是否已注入插件（content script 能回复说明已注入）
+          let injected = false;
+          try {
+            const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+            if (tabs && tabs[0] && tabs[0].url && tabs[0].url.indexOf('chat.deepseek.com') >= 0) {
+              injected = await new Promise(function (resolve) {
+                try {
+                  chrome.tabs.sendMessage(tabs[0].id, { type: 'PING' }, function (resp) {
+                    resolve(!!(resp && resp.ok));
+                  });
+                } catch (e) { resolve(false); }
+              });
+            }
+          } catch (e) { /* ignore */ }
+          sendResponse({ ok: true, injected: injected });
+          break;
+        }
+        case 'OPEN_POPUP': {
+          try { await chrome.action.openPopup(); } catch (e) { /* 部分版本不支持 */ }
+          sendResponse({ ok: true });
+          break;
+        }
         case 'SET_SETTINGS': {
           const settings = { ...(await getSettings()), ...(msg.settings || {}) };
           await storageSet({ dsr_settings: settings });

@@ -54,9 +54,15 @@
       body.classList.remove('dsr-debug-ok');
     } else {
       const ago = Math.max(0, Math.round((Date.now() - (dbg.at || 0)) / 1000));
-      const action = dbg.action === 'cache'
-        ? (isZh ? '使用缓存' : 'cache hit')
-        : (isZh ? '正常转发' : 'forwarded');
+      let action;
+      if (dbg.action === 'cache') action = isZh ? '用了缓存' : 'cache hit';
+      else if (dbg.action === 'pass') action = isZh ? '正常发送' : 'forwarded';
+      else if (dbg.action === 'recognized') action = isZh ? '已识别（处理中）' : 'recognized';
+      else if (String(dbg.action).indexOf('unrecognized') === 0) {
+        action = isZh
+          ? '请求已捕获但结构未识别（IDE 里可反馈）'
+          : 'captured but structure unrecognized';
+      } else action = dbg.action;
       body.style.whiteSpace = 'pre-wrap';
       body.textContent =
         (isZh ? '时间：' : 'Time: ') + ago + (isZh ? ' 秒前' : 's ago') + '  ·  ' +
@@ -89,6 +95,35 @@
   compressToggle.addEventListener('change', function () {
     send({ type: 'SET_SETTINGS', settings: { compressEnabled: compressToggle.checked } });
   });
+
+  // 自检当前 DeepSeek 页面是否已注入（直接问当前标签页，最可靠）
+  document.getElementById('dsr-check').addEventListener('click', function () {
+    const result = document.getElementById('dsr-check-result');
+    result.textContent = T('checking');
+    result.classList.remove('dsr-fail');
+    chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
+      const tab = tabs && tabs[0];
+      if (!tab || !tab.url || tab.url.indexOf('chat.deepseek.com') < 0) {
+        result.textContent = isZhNow()
+          ? '当前不是 DeepSeek 聊天页，请先打开 chat.deepseek.com'
+          : 'Not on DeepSeek chat — open chat.deepseek.com first';
+        result.classList.add('dsr-fail');
+        return;
+      }
+      try {
+        chrome.tabs.sendMessage(tab.id, { type: 'PING' }, function (resp) {
+          const ok = !chrome.runtime.lastError && resp && resp.ok;
+          result.textContent = ok ? T('checkOk') : T('checkFail');
+          result.classList.toggle('dsr-fail', !ok);
+        });
+      } catch (e) {
+        result.textContent = T('checkFail');
+        result.classList.add('dsr-fail');
+      }
+    });
+  });
+
+  function isZhNow() { return window.DSR_I18N.lang === 'zh'; }
 
   // 清空缓存
   document.getElementById('dsr-clear').addEventListener('click', function () {

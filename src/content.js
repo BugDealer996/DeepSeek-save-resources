@@ -17,16 +17,34 @@
   let seenCount = 0;
   let firstSeen = false;
 
-  /** 页面右下角常驻状态标，实时显示已拦截请求数 */
-  function updateBadge(count) {
+  /** 左下角常驻状态标：一进页面就显示"待命"，用户随时能看到插件在工作 */
+  function ensureBadge() {
     let badge = document.getElementById('dsr-badge');
     if (!badge) {
       badge = document.createElement('div');
       badge.id = 'dsr-badge';
       badge.className = 'dsr-badge-fixed';
+      badge.addEventListener('click', function () {
+        chrome.runtime.sendMessage({ type: 'OPEN_POPUP' });
+      });
+      badge.title = LANG === 'zh' ? '点击查看插件状态' : 'Click to view extension status';
+      badge.style.pointerEvents = 'auto';
+      badge.style.cursor = 'pointer';
       (document.body || document.documentElement).appendChild(badge);
     }
-    badge.textContent = (LANG === 'zh' ? '⚡ 已拦截 ' : '⚡ Intercepted ') + count;
+    return badge;
+  }
+
+  function renderBadge() {
+    const badge = ensureBadge();
+    badge.textContent = seenCount > 0
+      ? (LANG === 'zh' ? '⚡ 已拦截 ' : '⚡ Intercepted ') + seenCount
+      : (LANG === 'zh' ? '⚡ 省资源已待命 · 正常聊天即可' : '⚡ Ready · Just chat normally');
+  }
+
+  function updateBadge() {
+    renderBadge();
+    const badge = ensureBadge();
     badge.classList.add('dsr-badge-live');
     clearTimeout(badge._timer);
     badge._timer = setTimeout(function () { badge.classList.remove('dsr-badge-live'); }, 2200);
@@ -211,7 +229,7 @@
     } else if (event.data.type === 'DSR_REQUEST_SEEN') {
       // 每次真正拦截到聊天请求都计数、记录，并在页面上可见
       seenCount += 1;
-      updateBadge(seenCount);
+      updateBadge();
       sendToBg({ type: 'RECORD_REQUEST' });
       sendToBg({
         type: 'RECORD_DEBUG',
@@ -241,6 +259,14 @@
       });
     }
   });
+
+  // 响应后台的注入自检
+  chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
+    if (msg && msg.type === 'PING') sendResponse({ ok: true });
+  });
+
+  // 一进页面就显示待命状态，让用户立刻确认插件已加载
+  renderBadge();
 
   // 页面加载提示：明确告诉用户"不用设置，正常聊天即可"
   setTimeout(function () {

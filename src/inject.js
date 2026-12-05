@@ -62,6 +62,16 @@
     });
   }
 
+  /** 调试用：任何 /api/v0/chat/ 请求都上报，即使识别失败——用于确认 hook 是否生效 */
+  function notifyRaw(url, transport, recognized) {
+    post('DSR_REQUEST_SEEN', {
+      url: String(url || ''),
+      prompt: '',
+      messages: 0,
+      action: recognized ? 'recognized' : ('unrecognized-' + transport)
+    });
+  }
+
   /** 构造兼容 OpenAI/DeepSeek SSE 格式的流式文本 */
   function buildSSE(content, model, reasoning) {
     var id = 'dsr-' + Date.now().toString(36);
@@ -230,7 +240,11 @@
     } else if (rawBody == null && typeof Request !== 'undefined' && input instanceof Request) {
       try { body = parseBody(await input.clone().text()); } catch (e) { /* ignore */ }
     }
-    if (!isChatBody(body)) return origFetch(input, init);
+    if (!isChatBody(body)) {
+      // 请求打到了聊天接口，但结构不符合预期——上报，帮助定位兼容问题
+      notifyRaw(url, 'fetch', false);
+      return origFetch(input, init);
+    }
 
     try {
       var decision = await ask(body, url);
@@ -272,9 +286,16 @@
     var self = this;
     var url = self.__dsrUrl || '';
 
-    if (!isChatUrl(url) || typeof data !== 'string') return origXhrSend.apply(this, arguments);
+    if (!isChatUrl(url)) return origXhrSend.apply(this, arguments);
+    if (typeof data !== 'string') {
+      notifyRaw(url, 'xhr', false);
+      return origXhrSend.apply(this, arguments);
+    }
     var body = parseBody(data);
-    if (!isChatBody(body)) return origXhrSend.apply(this, arguments);
+    if (!isChatBody(body)) {
+      notifyRaw(url, 'xhr', false);
+      return origXhrSend.apply(this, arguments);
+    }
 
     var sent = false;
     function sendOriginal(payload) {
