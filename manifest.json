@@ -11,7 +11,7 @@
   "content_scripts": [
     {
       "matches": ["https://chat.deepseek.com/*"],
-      "js": ["src/i18n.js", "src/summarizer.js", "src/content.js"],
+      "js": ["src/i18n.js", "src/summarizer.js", "src/similarity.js", "src/content.js"],
       "css": ["src/styles.css"],
       "run_at": "document_idle"
     },

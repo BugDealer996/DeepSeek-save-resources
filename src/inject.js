@@ -1,7 +1,9 @@
 /**
- * inject.js — 在页面 MAIN world 运行，hook window.fetch + XMLHttpRequest
- * 职责：拦截 DeepSeek 聊天请求（网页端会交替使用这两种通道）→ 询问内容脚本决策 → 执行决策。
- * 无任何 chrome.* API 调用，通过 postMessage 与 content script 通信。
+ * inject.js — MAIN world hook：同时拦截 fetch 与 XMLHttpRequest。
+ * 兼容 DeepSeek 网页端真实协议：
+ *   请求体：{ prompt, chat_session_id, parent_message_id, model_type, ... }
+ *   响应流：JSON Patch SSE（{p, o, v}），THINK / RESPONSE fragment。
+ * 不调用任何 chrome.* API，通过 postMessage 与 content script 通信。
  */
 (function () {
   'use strict';
@@ -26,11 +28,10 @@
     window.postMessage(data, '*');
   }
 
-  // ---------- 工具函数 ----------
+  // ---------- 请求识别 ----------
 
   function isChatUrl(url) {
-    // 覆盖 completion / regenerate 及后续可能新增的 /api/v0/chat/* 端点
-    return /\/api\/v0\/chat\//i.test(String(url || ''));
+    return /\/api\/v0\/chat\/(completion|regenerate|edit_message)(\?|$)/i.test(String(url || ''));
   }
 
   function parseBody(value) {
@@ -38,97 +39,103 @@
     try { return JSON.parse(value); } catch (e) { return null; }
   }
 
+  /**
+   * DeepSeek 网页端真实请求体：{ prompt: string, chat_session_id, ... }
+   * 同时兼容 OpenAI 风格 { messages: [...] }（第三方页面/未来改版）
+   */
   function isChatBody(body) {
-    return !!(body && Array.isArray(body.messages));
+    if (!body || typeof body !== 'object') return false;
+    if (typeof body.prompt === 'string' && body.prompt.trim()) return true;
+    return Array.isArray(body.messages) && body.messages.length > 0;
   }
 
   function lastPrompt(body) {
-    if (!isChatBody(body)) return '';
-    for (var i = body.messages.length - 1; i >= 0; i--) {
-      var m = body.messages[i];
-      if (m && m.role === 'user') {
-        return typeof m.content === 'string' ? m.content : JSON.stringify(m.content);
+    if (!body || typeof body !== 'object') return '';
+    if (typeof body.prompt === 'string') return body.prompt;
+    if (Array.isArray(body.messages)) {
+      for (var i = body.messages.length - 1; i >= 0; i--) {
+        var m = body.messages[i];
+        if (m && m.role === 'user') {
+          return typeof m.content === 'string' ? m.content : JSON.stringify(m.content);
+        }
       }
     }
     return '';
+  }
+
+  function messageCount(body) {
+    if (!body || typeof body !== 'object') return 0;
+    if (Array.isArray(body.messages)) return body.messages.length;
+    // 网页端用 parent_message_id 表示上下文位置，粗略估算为 1（当前轮）
+    return typeof body.prompt === 'string' ? 1 : 0;
   }
 
   function notifySeen(body, url, decision) {
     post('DSR_REQUEST_SEEN', {
       url: String(url || ''),
       prompt: lastPrompt(body),
-      messages: isChatBody(body) ? body.messages.length : 0,
+      messages: messageCount(body),
       action: (decision && decision.action) || 'pass'
     });
   }
 
-  /** 调试用：任何 /api/v0/chat/ 请求都上报，即使识别失败——用于确认 hook 是否生效 */
-  function notifyRaw(url, transport, recognized) {
+  function notifyRaw(url, transport) {
     post('DSR_REQUEST_SEEN', {
       url: String(url || ''),
       prompt: '',
       messages: 0,
-      action: recognized ? 'recognized' : ('unrecognized-' + transport)
+      action: 'unrecognized-' + transport
     });
   }
 
-  /** 构造兼容 OpenAI/DeepSeek SSE 格式的流式文本 */
-  function buildSSE(content, model, reasoning) {
-    var id = 'dsr-' + Date.now().toString(36);
-    var created = Math.floor(Date.now() / 1000);
-    var chunks = [];
+  // ---------- DeepSeek 网页端 JSON Patch SSE ----------
 
-    function chunk(delta, finishReason) {
-      return 'data: ' + JSON.stringify({
-        id: id,
-        object: 'chat.completion.chunk',
-        created: created,
-        model: model || 'deepseek-chat',
-        choices: [{ index: 0, delta: delta, finish_reason: finishReason }]
+  /** 构造网页端原生 patch 格式的流式响应（而非 OpenAI 格式） */
+  function buildWebSSE(answer, reasoning, model) {
+    var out = '';
+    out += 'event: ready\ndata: ' + JSON.stringify({ model_type: model || 'default' }) + '\n\n';
+
+    function pushFragment(type, text) {
+      if (!text) return;
+      out += 'data: ' + JSON.stringify({
+        p: 'response/fragments', o: 'APPEND',
+        v: [{ type: type, content: text.slice(0, 60) }]
       }) + '\n\n';
-    }
-
-    var step = 6;
-    if (reasoning) {
-      for (var r = 0; r < reasoning.length; r += step) {
-        chunks.push(chunk({ reasoning_content: reasoning.slice(r, r + step) }, null));
-      }
-      chunks.push(chunk({ reasoning_content: '' }, null));
-    }
-
-    var text = content || '';
-    if (!text) {
-      chunks.push(chunk({ content: '' }, 'stop'));
-    } else {
-      for (var i = 0; i < text.length; i += step) {
-        chunks.push(chunk({ content: text.slice(i, i + step) }, i + step >= text.length ? 'stop' : null));
+      var rest = text.slice(60);
+      if (rest) {
+        out += 'data: ' + JSON.stringify({ p: 'response/fragments/-1/content', v: rest }) + '\n\n';
       }
     }
-    chunks.push('data: [DONE]\n\n');
-    return chunks.join('');
+
+    pushFragment('THINK', reasoning || '');
+    pushFragment('RESPONSE', answer || '');
+    out += 'data: ' + JSON.stringify({ p: 'response/status', v: 'FINISHED' }) + '\n\n';
+    return out;
   }
 
-  /** fetch 缓存命中：返回流式 Response */
-  function cachedResponse(entry, body) {
-    var content = (entry && (entry.response || entry.content)) || '';
-    var reasoning = (entry && entry.reasoning) || '';
-    var sse = buildSSE(content, (body && body.model) || (entry && entry.model), reasoning);
+  function streamFromText(text, delay) {
     var encoder = new TextEncoder();
-    var stream = new ReadableStream({
+    var step = 80;
+    return new ReadableStream({
       start: function (controller) {
-        var lines = sse.match(/data: [^\n]*\n\n/g) || [sse];
         var i = 0;
         function push() {
-          if (i >= lines.length) { controller.close(); return; }
-          controller.enqueue(encoder.encode(lines[i++]));
-          setTimeout(push, 12);
+          if (i >= text.length) { controller.close(); return; }
+          controller.enqueue(encoder.encode(text.slice(i, i + step)));
+          i += step;
+          setTimeout(push, delay || 8);
         }
         push();
       }
     });
-    return new Response(stream, {
+  }
+
+  function cachedResponse(entry, body) {
+    var answer = (entry && (entry.response || entry.content)) || '';
+    var reasoning = (entry && entry.reasoning) || '';
+    var sse = buildWebSSE(answer, reasoning, (body && body.model_type) || (entry && entry.model));
+    return new Response(streamFromText(sse), {
       status: 200,
-      statusText: 'OK',
       headers: {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache',
@@ -137,12 +144,10 @@
     });
   }
 
-  /** XHR 缓存命中：伪造一个已完成的 xhr 响应 */
   function fakeXhrResponse(xhr, entry, body, url) {
-    var content = (entry && (entry.response || entry.content)) || '';
+    var answer = (entry && (entry.response || entry.content)) || '';
     var reasoning = (entry && entry.reasoning) || '';
-    var text = buildSSE(content, (body && body.model) || (entry && entry.model), reasoning);
-
+    var text = buildWebSSE(answer, reasoning, (body && body.model_type) || (entry && entry.model));
     try {
       Object.defineProperty(xhr, 'readyState', { configurable: true, get: function () { return 4; } });
       Object.defineProperty(xhr, 'status', { configurable: true, get: function () { return 200; } });
@@ -150,64 +155,115 @@
       Object.defineProperty(xhr, 'responseText', { configurable: true, get: function () { return text; } });
       Object.defineProperty(xhr, 'response', { configurable: true, get: function () { return text; } });
       Object.defineProperty(xhr, 'responseURL', { configurable: true, get: function () { return String(url || ''); } });
-      var origGet = xhr.getResponseHeader ? xhr.getResponseHeader.bind(xhr) : function () { return null; };
       xhr.getResponseHeader = function (name) {
         if (/content-type/i.test(name)) return 'text/event-stream; charset=utf-8';
         if (/x-dsr-cache/i.test(name)) return 'HIT';
-        return origGet(name);
+        return null;
       };
       xhr.getAllResponseHeaders = function () {
         return 'content-type: text/event-stream; charset=utf-8\r\nx-dsr-cache: HIT\r\n';
       };
-    } catch (e) { /* 某些浏览器不允许覆盖，降级为正常请求 */ }
+    } catch (e) { /* 覆盖失败则降级 */ }
 
     function fire(type) {
-      try {
-        var evt = (type === 'progress' && typeof ProgressEvent === 'function')
-          ? new ProgressEvent('progress', { loaded: text.length, total: text.length })
-          : new Event(type);
-        xhr.dispatchEvent(evt);
-      } catch (e) { /* ignore */ }
-      var handler = xhr['on' + type];
-      if (typeof handler === 'function') {
-        try { handler.call(xhr, { target: xhr, currentTarget: xhr }); } catch (e) { /* ignore */ }
+      try { xhr.dispatchEvent(new Event(type)); } catch (e) { /* ignore */ }
+      var h = xhr['on' + type];
+      if (typeof h === 'function') {
+        try { h.call(xhr, { target: xhr, currentTarget: xhr }); } catch (e) { /* ignore */ }
       }
     }
-
     fire('readystatechange');
     fire('progress');
     fire('load');
     fire('loadend');
   }
 
-  /** 从 SSE / XHR 文本中提取助手回复，发回内容脚本缓存 */
-  function saveResponse(raw, body, hash, prompt) {
-    if (!raw || !hash) return;
-    var content = '', reasoning = '';
-    var lines = String(raw).split('\n');
+  /**
+   * 从 DeepSeek JSON Patch SSE 中提取助手正文与思考内容。
+   * 同时兼容 OpenAI choices[].delta.content。
+   */
+  function parseAnswer(raw) {
+    var text = '', reasoning = '';
+    var lines = String(raw || '').split('\n');
+    var currentType = 'RESPONSE';
+
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
       if (line.indexOf('data:') !== 0) continue;
       var payload = line.slice(5).trim();
       if (!payload || payload === '[DONE]') continue;
-      try {
-        var json = JSON.parse(payload);
-        var delta = json.choices && json.choices[0] && json.choices[0].delta;
-        if (!delta) continue;
-        if (typeof delta.content === 'string') content += delta.content;
+      var json;
+      try { json = JSON.parse(payload); } catch (e) { continue; }
+      if (!json || typeof json !== 'object') continue;
+
+      // OpenAI 风格
+      var delta = json.choices && json.choices[0] && json.choices[0].delta;
+      if (delta) {
+        if (typeof delta.content === 'string') text += delta.content;
         if (typeof delta.reasoning_content === 'string') reasoning += delta.reasoning_content;
-      } catch (e) { /* 非 JSON 行 */ }
+        continue;
+      }
+
+      // BATCH：递归展开
+      if (json.o === 'BATCH' && Array.isArray(json.v)) {
+        for (var b = 0; b < json.v.length; b++) {
+          var sub = json.v[b];
+          if (sub && /quasi_status/.test(sub.p || '')) continue;
+          if (sub && typeof sub.v === 'string') {
+            if (/reasoning_content|thinking_content/.test(sub.p || '')) reasoning += sub.v;
+            else if (/\/content$|\/text$|\/markdown$|\/delta$/.test(sub.p || '')) text += sub.v;
+          }
+        }
+        continue;
+      }
+
+      // fragment 创建：THINK / RESPONSE
+      if (json.p === 'response/fragments' && json.o === 'APPEND' && Array.isArray(json.v)) {
+        for (var f = 0; f < json.v.length; f++) {
+          var frag = json.v[f];
+          if (!frag) continue;
+          var type = String(frag.type || 'RESPONSE').toUpperCase();
+          currentType = type === 'THINK' ? 'THINK' : 'RESPONSE';
+          var initText = typeof frag.content === 'string' ? frag.content : (typeof frag.text === 'string' ? frag.text : '');
+          if (initText) {
+            if (currentType === 'THINK') reasoning += initText; else text += initText;
+          }
+        }
+        continue;
+      }
+
+      var p = String(json.p || '');
+      if (/reasoning_content|thinking_content/.test(p)) {
+        if (typeof json.v === 'string') reasoning += json.v;
+        continue;
+      }
+      if (p === 'response/status' || /status$/.test(p)) continue;
+      if (/accumulated_token_usage|message_id|model_type|inserted_at|updated_at/.test(p)) continue;
+
+      // 裸 v 追加：按当前 fragment 类型分流
+      if (!p && typeof json.v === 'string') {
+        if (currentType === 'THINK') reasoning += json.v; else text += json.v;
+        continue;
+      }
+      if (/\/content$|\/text$|\/markdown$|\/delta$/.test(p) && typeof json.v === 'string') {
+        if (currentType === 'THINK') reasoning += json.v; else text += json.v;
+      }
     }
-    if (!content) return;
+    return { text: text, reasoning: reasoning };
+  }
+
+  function saveResponse(raw, body, hash, prompt) {
+    if (!raw || !hash) return;
+    var parsed = parseAnswer(raw);
+    if (!parsed.text.trim()) return;
     post('DSR_CACHE_RESPONSE', {
       hash: hash,
       prompt: prompt,
-      model: (body && body.model) || '',
-      response: { content: content, reasoning: reasoning }
+      model: (body && (body.model_type || body.model)) || '',
+      response: { content: parsed.text, reasoning: parsed.reasoning }
     });
   }
 
-  /** 向内容脚本请求决策，带超时降级 */
   function ask(body, url) {
     return new Promise(function (resolve) {
       var id = 'dsr_' + (++seq) + '_' + Date.now();
@@ -241,8 +297,7 @@
       try { body = parseBody(await input.clone().text()); } catch (e) { /* ignore */ }
     }
     if (!isChatBody(body)) {
-      // 请求打到了聊天接口，但结构不符合预期——上报，帮助定位兼容问题
-      notifyRaw(url, 'fetch', false);
+      notifyRaw(url, 'fetch');
       return origFetch(input, init);
     }
 
@@ -255,7 +310,7 @@
       }
 
       var nextInit = init || {};
-      if (decision.body && Array.isArray(decision.body.messages)) {
+      if (decision.body && isChatBody(decision.body)) {
         nextInit = Object.assign({}, init, { body: JSON.stringify(decision.body) });
       }
 
@@ -288,12 +343,12 @@
 
     if (!isChatUrl(url)) return origXhrSend.apply(this, arguments);
     if (typeof data !== 'string') {
-      notifyRaw(url, 'xhr', false);
+      notifyRaw(url, 'xhr');
       return origXhrSend.apply(this, arguments);
     }
     var body = parseBody(data);
     if (!isChatBody(body)) {
-      notifyRaw(url, 'xhr', false);
+      notifyRaw(url, 'xhr');
       return origXhrSend.apply(this, arguments);
     }
 
@@ -313,7 +368,7 @@
       }
 
       var payload = data;
-      if (decision.body && Array.isArray(decision.body.messages)) {
+      if (decision.body && isChatBody(decision.body)) {
         payload = JSON.stringify(decision.body);
       }
 

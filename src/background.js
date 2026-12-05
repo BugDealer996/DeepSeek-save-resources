@@ -5,6 +5,9 @@
 
 'use strict';
 
+// MV3 service worker 中通过 importScripts 载入纯本地相似度模块
+try { importScripts('similarity.js'); } catch (e) { /* 老版本兼容 */ }
+
 const DEFAULT_SETTINGS = {
   enabled: true,
   cacheEnabled: true,
@@ -105,6 +108,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const cache = await getCache();
           const entry = cache[msg.hash] || null;
           sendResponse({ ok: true, hit: !!entry, entry });
+          break;
+        }
+        case 'CACHE_FIND_SIMILAR': {
+          // 纯本地相似度：把缓存条目按 prompt 匹配，返回最相似的一条
+          const cache = await getCache();
+          const entries = Object.entries(cache).map(([hash, e]) => ({ hash: hash, ...e }));
+          let best = null, bestScore = 0, bestHash = '';
+          if (msg.prompt && entries.length) {
+            try {
+              const sim = self.DSR_SIMILARITY || null;
+              if (sim) {
+                const r = sim.findSimilar(msg.prompt, entries, 0.32);
+                best = r.entry; bestScore = r.score; bestHash = (r.entry && r.entry.hash) || '';
+              }
+            } catch (e) { /* ignore */ }
+          }
+          sendResponse({ ok: true, entry: best, hash: bestHash, score: bestScore });
           break;
         }
         case 'CACHE_SAVE': {
