@@ -323,11 +323,11 @@ footer a{color:var(--blue)}
 <section class="soft" id="faq"><div class="wrap">
   <div class="sec-head reveal"><div class="kicker" data-i18n="fqk">GOOD TO KNOW</div><h2 data-i18n="fqt">常见问题</h2></div>
   <div class="faq reveal">
-    <details open><summary data-i18n="q1">缓存能解决额度紧张吗？</summary><p data-i18n="a1">缓存只能命中高度重复的请求，是低成本辅助手段，无法替代额度本身。它最适合反复调试同一段 prompt、多次查询同一固定事实的场景。</p></details>
+    <details><summary data-i18n="q1">缓存能解决额度紧张吗？</summary><p data-i18n="a1">缓存只能命中高度重复的请求，是低成本辅助手段，无法替代额度本身。它最适合反复调试同一段 prompt、多次查询同一固定事实的场景。</p></details>
     <details><summary data-i18n="q2">压缩会改变回答质量吗？</summary><p data-i18n="a2">压缩只作用于较早的轮次，最近 2 轮原文完整保留。摘要采用抽取式算法——从原文挑选关键句子，不编造新内容。你可以在插件弹窗中随时关闭压缩。</p></details>
     <details><summary data-i18n="q3">我的对话数据会被上传吗？</summary><p data-i18n="a3">不会。缓存存在 chrome.storage.local，摘要在浏览器内用纯 JS 算法计算。插件不请求任何第三方服务，也不需要 API Key。</p></details>
     <details><summary data-i18n="q4">支持哪些语言？</summary><p data-i18n="a4">网页和插件都会在运行时检测系统语言，中文环境显示中文，英文环境显示英文。摘要算法对中文采用字级 n-gram，对英文采用单词级处理。</p></details>
-    <details open><summary data-i18n="q5">我具体要做什么？</summary><p data-i18n="a5">几乎不用做任何事。装上后它自动开启，你照常在 DeepSeek 聊天就好。只有当你问了一个之前问过的问题，才会弹窗问你一句「不问了」还是「继续问」。页面左下角的「已拦截 N」会告诉你它一直在工作。</p></details>
+    <details><summary data-i18n="q5">我具体要做什么？</summary><p data-i18n="a5">几乎不用做任何事。装上后它自动开启，你照常在 DeepSeek 聊天就好。只有当你问了一个之前问过的问题，才会弹窗问你一句「不问了」还是「继续问」。页面左下角的「已拦截 N」会告诉你它一直在工作。</p></details>
   </div>
 </div></section>
 
