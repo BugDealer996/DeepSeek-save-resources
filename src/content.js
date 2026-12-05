@@ -97,10 +97,13 @@
           '</div>' +
           '<div class="dsr-meta">' + T('hitFrom') + '</div>' +
           '<div class="dsr-actions">' +
-            '<button class="dsr-btn dsr-btn-primary">' + T('btnUseCache') + '</button>' +
-            '<button class="dsr-btn dsr-btn-ghost">' + T('btnResend') + '</button>' +
+            '<button class="dsr-btn dsr-btn-primary">' +
+              '<b>' + T('btnUseCache') + '</b><small>' + T('btnUseCacheHint') + '</small>' +
+            '</button>' +
+            '<button class="dsr-btn dsr-btn-ghost">' +
+              '<b>' + T('btnResend') + '</b><small>' + T('btnResendHint') + '</small>' +
+            '</button>' +
           '</div>' +
-          '<div class="dsr-brand">DeepSeek Save Resources</div>' +
         '</div>';
 
       const previewText = overlay.querySelector('.dsr-preview-text');
@@ -219,7 +222,10 @@
       });
       if (!firstSeen) {
         firstSeen = true;
-        showToast(LANG === 'zh' ? '已接管 DeepSeek 请求 ✓' : 'DeepSeek requests intercepted ✓', true);
+        // 首次拦截时用大白话说明插件在做什么，之后只靠角落小标提示，不打扰用户
+        showToast(LANG === 'zh'
+          ? '已自动帮你盯着了，重复问题会问你一声 ✓'
+          : 'Watching for repeat questions — I will ask you ✓', true);
       }
     } else if (event.data.type === 'DSR_CACHE_RESPONSE') {
       const d = event.data;
@@ -236,10 +242,8 @@
     }
   });
 
-  // 页面加载提示（仅首次，轻量）
+  // 页面加载提示：明确告诉用户"不用设置，正常聊天即可"
   setTimeout(function () {
-    if (settings.enabled) {
-      showToast(LANG === 'zh' ? '省资源插件已就绪 ⚡' : 'Save Resources is ready ⚡');
-    }
+    if (settings.enabled) showToast(T('readyToast'));
   }, 1200);
 })();

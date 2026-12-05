@@ -47,6 +47,18 @@ body {
 
 .dsr-status.dsr-off { color: #9aa3b8; background: #f1f3f8; }
 
+.dsr-auto-hint {
+  margin-top: 12px;
+  padding: 9px 12px;
+  background: linear-gradient(100deg, #eef2ff, #f5f7ff);
+  border: 1px solid #dfe6ff;
+  border-radius: 9px;
+  font-size: 11px;
+  color: #4d6bfe;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
 .dsr-toggles { padding: 14px 0 6px; }
 
 .dsr-toggle-row {

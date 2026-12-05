@@ -11,6 +11,7 @@
     el.textContent = T(el.getAttribute('data-i18n'));
   });
   document.documentElement.lang = window.DSR_I18N.lang;
+  document.getElementById('dsr-auto-hint').textContent = T('autoOnHint');
 
   const cacheToggle = document.getElementById('dsr-cache-toggle');
   const compressToggle = document.getElementById('dsr-compress-toggle');
@@ -44,7 +45,7 @@
     const isZh = window.DSR_I18N.lang === 'zh';
     const head = document.getElementById('dsr-debug-head');
     const body = document.getElementById('dsr-debug');
-    head.textContent = isZh ? '最近拦截（自检）' : 'LAST INTERCEPT (SELF-CHECK)';
+    head.textContent = isZh ? '最近帮你拦下的一次' : 'LAST ONE CAUGHT FOR YOU';
     const dbg = resp.debug;
     if (!dbg) {
       body.textContent = isZh

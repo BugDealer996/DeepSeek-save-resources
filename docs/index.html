@@ -325,6 +325,7 @@ footer a{color:var(--blue)}
     <details><summary data-i18n="q2">压缩会改变回答质量吗？</summary><p data-i18n="a2">压缩只作用于较早的轮次，最近 2 轮原文完整保留。摘要采用抽取式算法——从原文挑选关键句子，不编造新内容。你可以在插件弹窗中随时关闭压缩。</p></details>
     <details><summary data-i18n="q3">我的对话数据会被上传吗？</summary><p data-i18n="a3">不会。缓存存在 chrome.storage.local，摘要在浏览器内用纯 JS 算法计算。插件不请求任何第三方服务，也不需要 API Key。</p></details>
     <details><summary data-i18n="q4">支持哪些语言？</summary><p data-i18n="a4">网页和插件都会在运行时检测系统语言，中文环境显示中文，英文环境显示英文。摘要算法对中文采用字级 n-gram，对英文采用单词级处理。</p></details>
+    <details open><summary data-i18n="q5">我具体要做什么？</summary><p data-i18n="a5">几乎不用做任何事。装上后它自动开启，你照常在 DeepSeek 聊天就好。只有当你问了一个之前问过的问题，才会弹窗问你一句「不问了」还是「继续问」。页面左下角的「已拦截 N」会告诉你它一直在工作。</p></details>
   </div>
 </div></section>
 
@@ -347,13 +348,13 @@ var zh=(window.DSR_I18N&&window.DSR_I18N.lang)==='zh';
 var SITE={
  navFeat:['功能','Features'],navDemo:['体验','Demo'],navInstall:['安装','Install'],navFaq:['问答','FAQ'],navDl:['下载插件','Download'],
  pill:['100% 本地运行 · 零 API 调用','100% on-device · Zero API calls'],
- heroDesc:['响应缓存与上下文压缩，全部在你的浏览器里完成。重复提问直接命中缓存，长对话自动压缩成摘要——不消耗额外额度，不上传任何数据。','Response cache and context compression, all in your browser. Repeat prompts hit the local cache; long chats are compressed into summaries — no extra quota, no uploads.'],
+ heroDesc:['装上就自动干活，你照常聊天就行。遇到问过的问题，我只弹一句：「不问了」直接用上次的答案，还是「继续问」。全程不用设置。','Install it and forget it — just chat normally. Ask something twice and a simple popup asks: skip it with the last answer, or ask anyway. No setup needed.'],
  heroDl:['立即下载插件','Download extension'],heroGh:['查看源码','View source'],
- note:['无需账号 · 无需密钥 · 隐私数据永不离开浏览器','No account · No API key · Your data never leaves the browser'],
+ note:['无需设置 · 无需账号 · 无需密钥 · 装上就自动工作','No setup · No account · No API key · Works right after install'],
  chatTitle:['DeepSeek 对话','DeepSeek chat'],chatReady:['准备就绪','Ready'],chatSend:['正在发送...','Sending...'],chatHit:['⚡ 缓存命中','⚡ Cache hit'],chatDone:['发送完成','Sent'],
  st1:['缓存命中 · 零网络请求','Cache hits · zero requests'],st2:['Token 消耗 · 本地压缩','Tokens cut by compression'],st3:['毫秒完成摘要计算','Milliseconds to summarize'],
  fk:['WHY IT WORKS','WHY IT WORKS'],ft:['四层设计，省得明明白白','Four layers of savings'],fd:['不依赖任何外部 API，所有优化都在浏览器本地完成。轻量、快速、可随时关闭。','No external APIs. Every optimization runs locally. Lightweight, fast, easy to turn off.'],
- f1t:['精确响应缓存','Exact response cache'],f1d:['SHA-256 哈希 prompt，命中缓存时弹窗询问：直接使用缓存，还是照常重新发送。零网络请求。','SHA-256 hashing of prompts. On a hit, a popup asks: use cache or resend? Zero network requests.'],
+ f1t:['重复问题自动拦一下','Repeats caught for you'],f1d:['同一个问题再问一次时，弹窗只给你两个选择：「不问了」直接用上次的答案，或「继续问」。整个过程零网络请求。','Ask the same thing again and a simple popup offers two choices: skip it with the last answer, or ask anyway. Zero network requests.'],
  f2t:['上下文摘要压缩','Context compression'],f2d:['较早的轮次用 TextRank + TF-IDF + MMR 抽取式摘要替代原文，直接减少每次请求的 token 量。','Older turns replaced with extractive summaries (TextRank + TF-IDF + MMR), cutting tokens per request.'],
  f3t:['纯本地 · 零成本','On-device · Zero cost'],f3d:['不需要 API Key，不上传对话内容，不产生任何额外费用。数据只存在 chrome.storage.local。','No API key, no uploads, no extra cost. Data lives only in chrome.storage.local.'],
  f4t:['中英双语自动切换','Auto bilingual UI'],f4d:['网页与插件都在运行时检测系统语言：中文环境显示中文，英文环境显示英文，无需手动设置。','Both site and extension detect system language at runtime — Chinese or English, no manual setup.'],
@@ -369,13 +370,14 @@ var SITE={
  ik:['GET STARTED','GET STARTED'],it:['三步开始省额度','Start saving in 3 steps'],id:['无需编译，无需命令行，直接在 Chrome 中加载即可。点击代码块可复制。','No build, no command line — load it in Chrome. Click a code block to copy.'],
  s1t:['下载并解压','Download & unzip'],s1d:['点击下方下载按钮获取 ZIP，解压后得到含 manifest.json 的项目文件夹。','Click download below, unzip, and get the folder with manifest.json.'],
  s2t:['加载到 Chrome','Load in Chrome'],s2d:['打开扩展页面，开启开发者模式，点击「加载已解压的扩展程序」并选择文件夹。','Open the extensions page, enable Developer mode, click "Load unpacked", select the folder.'],
- s3t:['正常使用 DeepSeek','Use DeepSeek as usual'],s3d:['访问 DeepSeek 开始对话。缓存命中时会弹窗确认，上下文压缩在后台自动完成。','Visit DeepSeek and chat. Cache hits show a popup; compression runs in the background.'],
+ s3t:['正常使用 DeepSeek','Use DeepSeek as usual'],s3d:['装好后什么都不用设置，照常聊天即可。遇到重复问题会弹窗问你一句，点「不问了」或「继续问」就行。','Nothing to configure after install — just chat. On a repeat question, a popup asks you to pick "Skip it" or "Ask anyway".'],
  copied:['已复制！','Copied!'],
  fqk:['GOOD TO KNOW','GOOD TO KNOW'],fqt:['常见问题','FAQ'],
  q1:['缓存能解决额度紧张吗？','Can caching solve quota limits?'],a1:['缓存只能命中高度重复的请求，是低成本辅助手段，无法替代额度本身。它最适合反复调试同一段 prompt、多次查询同一固定事实的场景。','Caching only hits highly repetitive requests. It is a low-cost aid, not a quota replacement. Best for debugging the same prompt or looking up the same fact repeatedly.'],
  q2:['压缩会改变回答质量吗？','Does compression affect quality?'],a2:['压缩只作用于较早的轮次，最近 2 轮原文完整保留。摘要采用抽取式算法——从原文挑选关键句子，不编造新内容。你可以在插件弹窗中随时关闭压缩。','Only older turns are compressed; the latest 2 stay intact. Extractive summaries pick real sentences — never invented. Disable compression anytime in the popup.'],
  q3:['我的对话数据会被上传吗？','Is my data uploaded?'],a3:['不会。缓存存在 chrome.storage.local，摘要在浏览器内用纯 JS 算法计算。插件不请求任何第三方服务，也不需要 API Key。','No. Caches live in chrome.storage.local and summaries are computed with pure JS. No third-party requests, no API key.'],
  q4:['支持哪些语言？','Which languages?'],a4:['网页和插件都会在运行时检测系统语言，中文环境显示中文，英文环境显示英文。摘要算法对中文采用字级 n-gram，对英文采用单词级处理。','Both detect system language at runtime. The summarizer uses character n-grams for Chinese and word tokens for English.'],
+ q5:['我具体要做什么？','What do I need to do?'],a5:['几乎不用做任何事。装上后它自动开启，你照常在 DeepSeek 聊天就好。只有当你问了一个之前问过的问题，才会弹窗问你一句「不问了」还是「继续问」。页面左下角的「已拦截 N」会告诉你它一直在工作。','Almost nothing. It turns on by itself — just chat normally. Only when you repeat a question will it ask "Skip it" or "Ask anyway". The "Intercepted N" badge shows it is working.'],
  ct:['开源、免费、即刻可用','Open source, free, ready'],cd:['下载插件装上就能用，或者去 GitHub 点个 Star。','Download, install, and go — or star it on GitHub.'],cb:['下载插件 ZIP','Download ZIP'],dn:['ZIP 约 25KB · 含完整源码 · MIT 开源','~25KB ZIP · Full source · MIT licensed']
 };
 function T(k){var p=SITE[k];return p?p[zh?0:1]:k}
