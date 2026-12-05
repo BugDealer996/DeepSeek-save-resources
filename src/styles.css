@@ -129,10 +129,10 @@
 }
 #dsr-cache-modal .dsr-btn-ghost:hover { background: #f7f8fc; }
 
-/* 点了「不问了」→ 按钮变绿庆祝，给一个明确的「省到了」反馈 */
+/* 点了「不问了」→ 按钮更亮一点并加光环庆祝，保持 DeepSeek 蓝色系 */
 #dsr-cache-modal .dsr-btn-primary.dsr-saved-btn {
-  background: linear-gradient(135deg, #10b981, #34d399);
-  box-shadow: 0 8px 22px rgba(16, 185, 129, 0.4);
+  background: linear-gradient(135deg, #3a56e8, #6d8bff);
+  box-shadow: 0 10px 28px rgba(77, 107, 254, 0.5), 0 0 0 4px rgba(77, 107, 254, 0.14);
   transform: scale(1.04);
 }
 #dsr-cache-modal .dsr-preview { animation: dsr-fade-up 0.4s 0.06s cubic-bezier(0.16, 1, 0.3, 1) both; }
