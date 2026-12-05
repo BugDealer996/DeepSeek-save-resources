@@ -9,7 +9,7 @@
 :root{
   --blue:#4d6bfe;--blue-deep:#3a56e8;--blue-soft:#eef2ff;--blue-glow:rgba(77,107,254,.16);
   --ink:#141628;--gray:#6b7280;--gray-lt:#9aa3b8;--line:#e8ebf5;
-  --bg:#fff;--bg-soft:#f7f9ff;--green:#10b981;--green-soft:#e8faf2;
+  --bg:#fafbff;--bg-soft:rgba(255,255,255,.5);--glass:rgba(255,255,255,.68);--green:#10b981;--green-soft:#e8faf2;
   --r:18px;--shadow:0 18px 50px rgba(45,70,150,.10);--shadow-sm:0 6px 20px rgba(45,70,150,.07);
   --mx:50%;--my:50%;
 }
@@ -28,7 +28,7 @@ a{color:inherit;text-decoration:none}
   transform:translate(-50%,-50%);left:var(--mx);top:var(--my);transition:opacity .3s}
 
 /* 导航 */
-nav{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.8);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-bottom:1px solid rgba(232,235,245,.8)}
+nav{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.8);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:0}
 nav .wrap{display:flex;align-items:center;justify-content:space-between;height:66px}
 .brand{display:flex;align-items:center;gap:10px;font-weight:750;font-size:15px;letter-spacing:-.01em}
 .brand-logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(140deg,var(--blue),#7f97ff);display:flex;align-items:center;justify-content:center;box-shadow:0 5px 14px rgba(77,107,254,.3);animation:logoSpin 8s ease-in-out infinite}
@@ -42,8 +42,8 @@ nav .wrap{display:flex;align-items:center;justify-content:space-between;height:6
 @media(max-width:760px){.nav-links a:not(.btn-nav){display:none}}
 
 /* HERO */
-.hero{position:relative;overflow:hidden;padding:96px 0 88px;background:radial-gradient(1000px 520px at 76% -8%,rgba(77,107,254,.11),transparent 62%),radial-gradient(620px 420px at 6% 24%,rgba(129,151,255,.09),transparent 60%),#fff}
-.hero::before{content:'';position:absolute;inset:0;background-image:radial-gradient(circle,rgba(77,107,254,.14) 1px,transparent 1px);background-size:24px 24px;mask-image:linear-gradient(to bottom,rgba(0,0,0,.5),transparent 70%);-webkit-mask-image:linear-gradient(to bottom,rgba(0,0,0,.5),transparent 70%);pointer-events:none}
+.hero{position:relative;overflow:hidden;padding:96px 0 88px;background:transparent}
+.hero::before{content:'';position:absolute;inset:0;background:radial-gradient(900px 480px at 78% 0%,rgba(77,107,254,.05),transparent 62%);pointer-events:none}
 .hero .wrap{position:relative;display:grid;grid-template-columns:1.05fr .95fr;gap:60px;align-items:center}
 @media(max-width:900px){.hero .wrap{grid-template-columns:1fr;gap:44px}.hero{padding:62px 0 52px}}
 
@@ -73,9 +73,9 @@ h1 .grad{background:linear-gradient(100deg,var(--blue),#8399ff);-webkit-backgrou
 .orb.a{width:70px;height:70px;background:linear-gradient(135deg,rgba(77,107,254,.2),rgba(129,151,255,.05));top:6%;right:6%}
 .orb.b{width:44px;height:44px;background:linear-gradient(135deg,rgba(16,185,129,.16),transparent);bottom:10%;left:2%;animation-delay:-3s}
 @keyframes floatOrb{0%,100%{transform:translate(0,0)}50%{transform:translate(12px,-18px)}}
-.chat-card{width:100%;max-width:430px;background:#fff;border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow);overflow:hidden;position:relative;animation:float 7s ease-in-out infinite}
+.chat-card{width:100%;max-width:430px;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.9);border-radius:20px;box-shadow:var(--shadow);overflow:hidden;position:relative;animation:float 7s ease-in-out infinite}
 @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-9px)}}
-.chat-top{display:flex;align-items:center;gap:9px;padding:14px 18px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#fbfcff,#fff)}
+.chat-top{display:flex;align-items:center;gap:9px;padding:14px 18px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.4)}
 .chat-dots{display:flex;gap:5px}.chat-dots i{width:8px;height:8px;border-radius:50%;background:#dfe3ee}
 .chat-title{font-size:12px;font-weight:700;margin-left:4px}.chat-model{font-size:10px;color:var(--gray-lt);margin-left:auto;background:var(--blue-soft);color:var(--blue);padding:3px 9px;border-radius:999px;font-weight:600}
 .chat-body{padding:20px 18px;min-height:230px}
@@ -98,7 +98,7 @@ h1 .grad{background:linear-gradient(100deg,var(--blue),#8399ff);-webkit-backgrou
 .chat-foot .save.show{opacity:1}
 
 /* 统计条 */
-.stats-strip{border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--bg-soft)}
+.stats-strip{border:0;background:transparent}
 .stats-strip .wrap{display:grid;grid-template-columns:repeat(3,1fr);padding:34px 24px;gap:20px}
 @media(max-width:600px){.stats-strip .wrap{grid-template-columns:1fr;gap:22px;text-align:center}}
 .strip-item{text-align:center}
@@ -108,7 +108,7 @@ h1 .grad{background:linear-gradient(100deg,var(--blue),#8399ff);-webkit-backgrou
 
 /* 通用 section */
 section{padding:92px 0}
-section.soft{background:var(--bg-soft)}
+section.soft{background:transparent}
 .sec-head{text-align:center;margin-bottom:52px}
 .kicker{color:var(--blue);font-size:11.5px;font-weight:820;letter-spacing:.14em;text-transform:uppercase;margin-bottom:13px;display:inline-flex;align-items:center;gap:8px}
 .kicker::before,.kicker::after{content:'';width:18px;height:1px;background:var(--blue);opacity:.5}
@@ -119,7 +119,7 @@ section.soft{background:var(--bg-soft)}
 .features{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
 @media(max-width:960px){.features{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:540px){.features{grid-template-columns:1fr}}
-.feature{background:#fff;border:1px solid var(--line);border-radius:17px;padding:27px 23px;transition:transform .3s cubic-bezier(.16,1,.3,1),box-shadow .3s,border-color .3s;position:relative;overflow:hidden}
+.feature{background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.85);border-radius:17px;padding:27px 23px;transition:transform .3s cubic-bezier(.16,1,.3,1),box-shadow .3s,border-color .3s;position:relative;overflow:hidden}
 .feature::after{content:'';position:absolute;inset:0;background:radial-gradient(400px circle at var(--fx,50%) var(--fy,50%),rgba(77,107,254,.06),transparent 45%);opacity:0;transition:opacity .3s;pointer-events:none}
 .feature:hover{transform:translateY(-7px);box-shadow:var(--shadow);border-color:rgba(77,107,254,.3)}
 .feature:hover::after{opacity:1}
@@ -132,7 +132,7 @@ section.soft{background:var(--bg-soft)}
 /* 演示区 */
 .demo-grid{display:grid;grid-template-columns:1fr 1fr;gap:22px}
 @media(max-width:900px){.demo-grid{grid-template-columns:1fr}}
-.demo{background:#fff;border:1px solid var(--line);border-radius:20px;padding:28px;box-shadow:var(--shadow-sm);position:relative;overflow:hidden}
+.demo{background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.85);border-radius:20px;padding:28px;box-shadow:var(--shadow-sm);position:relative;overflow:hidden}
 .demo::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,var(--blue),#93a6ff);transform:scaleX(0);transition:transform .5s}
 .demo:hover::before{transform:scaleX(1)}
 .demo h3{font-size:17px;margin-bottom:7px;display:flex;align-items:center;gap:10px;font-weight:730}
@@ -181,7 +181,7 @@ textarea:focus{border-color:var(--blue);box-shadow:0 0 0 4px rgba(77,107,254,.09
 /* 安装步骤 */
 .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;counter-reset:step}
 @media(max-width:780px){.steps{grid-template-columns:1fr}}
-.step{position:relative;padding:32px 25px 27px;background:#fff;border:1px solid var(--line);border-radius:17px;transition:box-shadow .25s,transform .25s}
+.step{position:relative;padding:32px 25px 27px;background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.85);border-radius:17px;transition:box-shadow .25s,transform .25s}
 .step:hover{box-shadow:var(--shadow);transform:translateY(-4px)}
 .step::before{counter-increment:step;content:'0' counter(step);position:absolute;top:16px;right:20px;font-size:36px;font-weight:830;color:rgba(77,107,254,.09)}
 .step h3{font-size:16px;margin-bottom:11px}
@@ -193,7 +193,7 @@ textarea:focus{border-color:var(--blue);box-shadow:0 0 0 4px rgba(77,107,254,.09
 
 /* FAQ */
 .faq{max-width:780px;margin:0 auto}
-details{background:#fff;border:1px solid var(--line);border-radius:13px;margin-bottom:10px;overflow:hidden;transition:border-color .2s,box-shadow .2s}
+details{background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.85);border-radius:13px;margin-bottom:10px;overflow:hidden;transition:border-color .2s,box-shadow .2s}
 details[open]{border-color:rgba(77,107,254,.32);box-shadow:var(--shadow-sm)}
 summary{padding:18px 21px;cursor:pointer;font-size:14px;font-weight:640;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px}
 summary::-webkit-details-marker{display:none}
@@ -213,7 +213,7 @@ details p{padding:0 21px 19px;font-size:13px;color:var(--gray);line-height:1.85}
 .dl-btn:hover{box-shadow:0 16px 38px rgba(77,107,254,.48);transform:translateY(-3px)}
 .dl-note{font-size:11.5px;color:var(--gray-lt);margin-top:15px}
 
-footer{padding:34px 0;border-top:1px solid var(--line);text-align:center}
+footer{padding:34px 0;border:0;text-align:center}
 footer p{font-size:12px;color:var(--gray-lt)}
 footer a{color:var(--blue)}
 
@@ -353,7 +353,7 @@ var SITE={
  heroDesc:['装上就自动干活，你照常聊天就行。遇到问过的问题，我只弹一句：「不问了」直接用上次的答案，还是「继续问」。全程不用设置。','Install it and forget it — just chat normally. Ask something twice and a simple popup asks: skip it with the last answer, or ask anyway. No setup needed.'],
  heroDl:['立即下载插件','Download extension'],heroGh:['查看源码','View source'],
  note:['无需设置 · 无需账号 · 无需密钥 · 装上就自动工作','No setup · No account · No API key · Works right after install'],
- refreshTip:['装好后如果页面没反应，按 F5 刷新一次即可（已打开的页面不会自动生效）','If nothing happens after install, press F5 once (already-open pages need a refresh)'],
+ refreshTip:['装好后如果页面没反应，按 {KEY} 刷新一次即可（已打开的页面不会自动生效）','If nothing happens after install, press {KEY} once (already-open pages need a refresh)'],
  chatTitle:['DeepSeek 对话','DeepSeek chat'],chatReady:['准备就绪','Ready'],chatSend:['正在发送...','Sending...'],chatHit:['⚡ 缓存命中','⚡ Cache hit'],chatDone:['发送完成','Sent'],
  st1:['缓存命中 · 零网络请求','Cache hits · zero requests'],st2:['Token 消耗 · 本地压缩','Tokens cut by compression'],st3:['毫秒完成摘要计算','Milliseconds to summarize'],
  fk:['WHY IT WORKS','WHY IT WORKS'],ft:['四层设计，省得明明白白','Four layers of savings'],fd:['不依赖任何外部 API，所有优化都在浏览器本地完成。轻量、快速、可随时关闭。','No external APIs. Every optimization runs locally. Lightweight, fast, easy to turn off.'],
@@ -387,6 +387,17 @@ function T(k){var p=SITE[k];return p?p[zh?0:1]:k}
 document.querySelectorAll('[data-i18n]').forEach(function(e){e.textContent=T(e.getAttribute('data-i18n'))});
 document.querySelectorAll('[data-i18n-ph]').forEach(function(e){e.placeholder=T(e.getAttribute('data-i18n-ph'))});
 document.documentElement.lang=zh?'zh-CN':'en';
+
+/* 按操作系统显示正确的刷新快捷键：Windows=F5，macOS=⌘R，Linux=Ctrl+R */
+function refreshKey(){
+  var p='';
+  try{p=((navigator.userAgentData&&navigator.userAgentData.platform)||navigator.platform||navigator.userAgent||'')}catch(e){}
+  if(/Mac|iPhone|iPad|iPod/i.test(p))return '⌘ + R';
+  if(/Linux/i.test(p))return 'Ctrl + R';
+  return 'F5';
+}
+var rtEl=document.querySelector('[data-i18n="refreshTip"]');
+if(rtEl)rtEl.textContent=T('refreshTip').replace('{KEY}',refreshKey());
 
 /* 打字机 */
 var phrases=zh?['让每一次 DeepSeek 提问','都更省一点']:['Make every DeepSeek prompt','count'];
