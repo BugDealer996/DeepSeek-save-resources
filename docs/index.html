@@ -483,8 +483,12 @@ document.querySelectorAll('.code').forEach(function(c){c.addEventListener('click
 })});
 
 /* 滚动显现 */
-var ro=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');ro.unobserve(e.target)}})},{threshold:.1});
-document.querySelectorAll('.reveal').forEach(function(e){ro.observe(e)});
+var revealEls=document.querySelectorAll('.reveal');
+if('IntersectionObserver' in window){
+ var ro=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');ro.unobserve(e.target)}})},{threshold:.05,rootMargin:'0px 0px 40px 0px'});
+ revealEls.forEach(function(e){ro.observe(e)});
+ setTimeout(function(){revealEls.forEach(function(e){e.classList.add('in')})},3000);
+}else{revealEls.forEach(function(e){e.classList.add('in')})}
 })();
 </script>
 </body>
