@@ -3,7 +3,6 @@
   "name": "DeepSeek Save Resources",
   "version": "1.0.0",
   "description": "Local response cache + on-device context compression for chat.deepseek.com. Zero API calls, zero cost.",
-  "default_locale": "en",
   "permissions": ["storage"],
   "host_permissions": ["https://chat.deepseek.com/*"],
   "background": {
