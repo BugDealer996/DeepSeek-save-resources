@@ -89,31 +89,51 @@
     threshold = threshold || 0.9;
     var best = null, bestScore = 0;
     if (!prompt || !Array.isArray(entries)) return { entry: null, score: 0 };
+    var cleanPrompt = cleanNoise(prompt);
     for (var i = 0; i < entries.length; i++) {
       var e = entries[i];
       if (!e) continue;
       var candidate = e.fingerprint && e.fingerprint.text ? e.fingerprint.text : e.prompt;
       if (!candidate) continue;
-      var score = similarity(prompt, candidate);
+      // 先清洗垃圾词再比雷同，寒暄/语气差异不影响判断。
+      var score = similarity(cleanPrompt, cleanNoise(candidate));
       if (score > bestScore) { bestScore = score; best = e; }
     }
     return bestScore >= threshold ? { entry: best, score: bestScore } : { entry: null, score: bestScore };
   }
 
-  /** 语气词/礼貌前缀：去掉后再比核心内容，用于「换个说法问同一件事」。 */
+  /**
+   * 对「AI 生成答案毫无意义」的寒暄、语气、礼貌词，按长度从长到短删除。
+   * 只用于雷同判断，不改动用户实际发送的消息。
+   */
   var FILLER = [
-    '我想知道', '我想问', '我想了解', '告诉我', '谁知道', '哪知道', '请问一下',
-    '麻烦你', '麻烦', '请问', '帮我', '我想', '知道', '告诉', '能不能',
-    '可不可以', '是不是', '一下', '这个', '那个', '请', '问', '吗', '呢',
-    '啊', '吧', '呀', '哦', '嗯', '的', '了', '你', '我', '他', '她', '它'
-  ];
+    // 寒暄 / 礼貌
+    '不客气', '多谢了', '非常感谢', '谢谢您', '谢谢', '感谢', '多谢', '您好',
+    '你好', '麻烦了', '拜托了', '再见', '拜拜',
+    // 引导语 / 废话问句（整句删除，长句优先）
+    '你可以给我说吗', '你可以告诉我吗', '你能给我说吗', '你能告诉我吗',
+    '可以给我说吗', '可以告诉我吗', '给我说一下', '给我讲讲', '给我说', '给我讲',
+    '我想知道', '我想请教', '我想了解', '我想问', '我想', '告诉我', '麻烦帮我',
+    '请帮我', '帮我看看', '帮我', '谁知道', '哪知道', '请问一下', '请教一下',
+    '请问', '请教', '问下', '问一下', '能不能', '可不可以', '可以吗', '是不是',
+    '给我', '麻烦', '一下', '这个', '那个',
+    // 语气 / 助词 / 代词
+    '吗', '嘛', '呢', '啊', '吧', '呀', '哦', '嗯', '咯', '啦', '哈', '滴',
+    '请', '问', '的', '了', '着', '过', '你', '我', '他', '她', '它'
+  ].sort(function (a, b) { return b.length - a.length; });
 
-  /** 提取核心特征：数字序列（强特征）+ 去语气词后的中文/英文实义字。 */
+  /** 清洗垃圾词：先做基础归一化，再逐条剔除无意义词。 */
+  function cleanNoise(text) {
+    var cleaned = normalize(text);
+    FILLER.forEach(function (w) { cleaned = cleaned.split(w).join(''); });
+    return cleaned.replace(/\s+/g, ' ').trim();
+  }
+
+  /** 提取核心特征：数字序列（强特征）+ 清洗后剩下的中文/英文实义字。 */
   function coreFeatures(text) {
     var raw = String(text || '');
     var numbers = raw.match(/\d+/g) || [];
-    var cleaned = raw;
-    FILLER.forEach(function (w) { cleaned = cleaned.split(w).join(''); });
+    var cleaned = cleanNoise(raw);
     var tokens = Object.create(null);
     numbers.forEach(function (n) { tokens['n:' + n] = true; });
     var words = cleaned.toLowerCase().match(/[a-z0-9]+/g) || [];
@@ -161,7 +181,8 @@
 
   var api = {
     similarity: similarity, findSimilar: findSimilar, normalize: normalize,
-    signature: signature, coreMatch: coreMatch, findCoreMatch: findCoreMatch
+    cleanNoise: cleanNoise, signature: signature,
+    coreMatch: coreMatch, findCoreMatch: findCoreMatch
   };
   root.DSR_SIMILARITY = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -66,3 +66,19 @@ test('core match does not catch different numbers or unrelated topics', () => {
   assert.ok(sim.coreMatch('今天天气怎么样', '明天天气怎么样') < 0.9);
   assert.ok(sim.coreMatch('总结这段代码的时间复杂度', '优化这段代码的算法') < 0.9);
 });
+
+test('cleanNoise strips greetings, particles and filler question phrases', () => {
+  assert.equal(
+    sim.cleanNoise('你好，请问1+1等于几？谢谢'),
+    sim.cleanNoise('1+1等于几吗')
+  );
+  assert.equal(
+    sim.cleanNoise('我想知道，你可以告诉我吗，1+1等于几'),
+    sim.cleanNoise('你可以给我说吗 1+1等于几嘛')
+  );
+});
+
+test('rephrased questions with filler are still caught after cleaning', () => {
+  assert.ok(sim.coreMatch('你好，请问1+1等于几？谢谢', '1+1等于几吗') >= 0.9);
+  assert.ok(sim.coreMatch('你能告诉我吗 1+2等于几', '你好，1+2等于几') >= 0.9);
+});
