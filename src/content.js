@@ -14,7 +14,7 @@
   const LANG = (window.DSR_I18N && window.DSR_I18N.lang) || 'en';
 
   let settings = {
-    enabled: true, cacheEnabled: true, compressEnabled: true,
+    enabled: true, cacheEnabled: true, compressEnabled: true, optimizeSend: true,
     keepRecent: 2, compressRatio: 0.25
   };
   let seenCount = 0;
@@ -68,10 +68,11 @@
     badge._timer = setTimeout(function () { badge.classList.remove('dsr-badge-live'); }, 1200);
   }
 
+  const PROMPT_KEYS = ['prompt', 'message', 'input', 'question', 'query', 'text', 'content'];
+
   function getPrompt(body) {
     if (!body || typeof body !== 'object') return '';
-    const keys = ['prompt', 'message', 'input', 'question', 'query', 'text', 'content'];
-    for (const key of keys) {
+    for (const key of PROMPT_KEYS) {
       if (typeof body[key] === 'string' && body[key].trim()) return body[key];
     }
     if (Array.isArray(body.messages)) {
@@ -90,6 +91,58 @@
       }
     }
     return '';
+  }
+
+  /**
+   * 发送时优化：只复制并改写 prompt 所在字段，其他字段（会话 ID、模型、参数）原样保留。
+   * 返回 null 表示无需改写，inject 就会用原始请求体发送。
+   */
+  function optimizeBody(body) {
+    if (!SIM || !SIM.optimizeForSend || !body || typeof body !== 'object') return null;
+    let next = null;
+    for (const key of PROMPT_KEYS) {
+      if (typeof body[key] === 'string' && body[key].trim()) {
+        const optimized = SIM.optimizeForSend(body[key]);
+        if (optimized !== body[key]) {
+          next = next || Object.assign({}, body);
+          next[key] = optimized;
+        }
+        return next;
+      }
+    }
+    if (Array.isArray(body.messages)) {
+      for (let i = body.messages.length - 1; i >= 0; i -= 1) {
+        const m = body.messages[i];
+        if (!m || m.role !== 'user') continue;
+        if (typeof m.content === 'string') {
+          const optimized = SIM.optimizeForSend(m.content);
+          if (optimized !== m.content) {
+            next = Object.assign({}, body, { messages: body.messages.slice() });
+            next.messages[i] = Object.assign({}, m, { content: optimized });
+          }
+          return next;
+        }
+        if (Array.isArray(m.content)) {
+          const idx = m.content.findIndex(function (part) {
+            return typeof part === 'string' || (part && typeof part.text === 'string');
+          });
+          if (idx >= 0) {
+            const part = m.content[idx];
+            const value = typeof part === 'string' ? part : part.text;
+            const optimized = SIM.optimizeForSend(value);
+            if (optimized !== value) {
+              const copy = m.content.slice();
+              copy[idx] = typeof part === 'string' ? optimized : Object.assign({}, part, { text: optimized });
+              next = Object.assign({}, body, { messages: body.messages.slice() });
+              next.messages[i] = Object.assign({}, m, { content: copy });
+            }
+            return next;
+          }
+        }
+        return null;
+      }
+    }
+    return null;
   }
 
   /** Returns the user's decision: 'continue' | 'cancel' | 'cache'. */
@@ -219,12 +272,21 @@
   async function handleIntercept(data) {
     const result = { __dsr: true, type: 'DSR_FETCH_RESULT', id: data.id, action: 'pass' };
 
+    // 发送时优化：把优化后的请求体挂到结果上，inject 会用它替换原始请求。
+    // 只在真正放行时生效；取消/缓存回放不会用到。
+    const body = data.body || {};
+    if (settings.enabled && settings.optimizeSend !== false) {
+      try {
+        const optimized = optimizeBody(body);
+        if (optimized) result.body = optimized;
+      } catch (e) { /* 优化失败则原样发送，绝不影响用户 */ }
+    }
+
     if (!settings.enabled) {
       window.postMessage(result, '*');
       return;
     }
 
-    const body = data.body || {};
     const prompt = getPrompt(body);
     if (!prompt || (SITES && !SITES.looksLikeChat())) {
       window.postMessage(result, '*');

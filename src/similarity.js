@@ -179,10 +179,77 @@
     return bestScore >= threshold ? { entry: best, score: bestScore } : { entry: null, score: bestScore };
   }
 
+  /**
+   * 发送时优化：只删对答案无意义的寒暄/废话，保留正文的语法词和原意。
+   * 与 cleanNoise（专供雷同判断的激进归一化）不同，这里的结果会真的发给 AI，
+   * 所以规则更保守：只动句首引导、句尾客套、句末语气词。
+   */
+  var SEND_LEAD = [
+    '你可以给我说一下吗', '你可以告诉我一下吗', '你能给我说一下吗', '你能告诉我一下吗',
+    '你可以给我说吗', '你可以告诉我吗', '你能给我说吗', '你能告诉我吗',
+    '可以给我说一下', '可以告诉我一下', '可以给我说', '可以告诉我',
+    '我想知道一下', '我想请教一下', '我想了解一下', '麻烦帮我看一下',
+    '帮我看一下', '帮我看看', '给我说一下', '给我讲一下',
+    '我想知道', '我想请教', '我想了解', '我想问', '请问一下', '请教一下',
+    '告诉我', '谁知道', '哪知道', '请问', '请教', '问一下', '问下',
+    '麻烦你', '麻烦帮我', '请帮我', '帮我', '我想', '给我'
+  ].sort(function (a, b) { return b.length - a.length; });
+
+  var SEND_TAIL = ['谢谢你', '非常感谢', '多谢了', '谢谢您', '谢谢', '感谢', '多谢', '麻烦了', '辛苦了'];
+  var SEND_PARTICLE = /[吗嘛呢啊吧呀哦嗯咯啦]+$/;
+  var SEND_GREETING = /^(?:你好|您好|hi|hello|hey)[，,！!。.\s]*/i;
+
+  function optimizeForSend(text) {
+    var out = String(text || '');
+    var original = out;
+    // 句首寒暄（可连续多个，如「你好，谢谢」）
+    for (var g = 0; g < 3; g += 1) {
+      var gre = out.match(SEND_GREETING);
+      if (!gre || !gre[0]) break;
+      out = out.slice(gre[0].length);
+    }
+    // 句首废话引导（可连续删多个，长句优先；后面可直接跟正文，不一定有标点）
+    for (var pass = 0; pass < 4; pass += 1) {
+      var removed = false;
+      for (var i = 0; i < SEND_LEAD.length; i += 1) {
+        var lead = SEND_LEAD[i];
+        if (out.slice(0, lead.length) === lead) {
+          var rest = out.slice(lead.length);
+          rest = rest.replace(/^[，,：:\s　？?！!。.、]+/, '');
+          out = rest;
+          removed = true;
+          break;
+        }
+      }
+      if (!removed) break;
+    }
+    // 句尾客套（可连续多个，如「谢谢，麻烦了」；整句只有客套词时删到空再回退原文）
+    for (var pass2 = 0; pass2 < 3; pass2 += 1) {
+      var removedTail = false;
+      for (var t = 0; t < SEND_TAIL.length; t += 1) {
+        var tail = SEND_TAIL[t];
+        if (out.length >= tail.length && out.slice(-tail.length) === tail) {
+          out = out.slice(0, -tail.length).replace(/[，,。！!？?\s　]+$/, '');
+          removedTail = true;
+          break;
+        }
+      }
+      if (!removedTail) break;
+    }
+    // 句末语气词
+    out = out.replace(SEND_PARTICLE, '').replace(/[，,。！!？?\s　]+$/, '');
+    // 空白收敛
+    out = out.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+    // 优化后过短或为空，回退原文，绝不让用户发出空消息
+    if (!out || out.length < 2) return original;
+    return out;
+  }
+
   var api = {
     similarity: similarity, findSimilar: findSimilar, normalize: normalize,
     cleanNoise: cleanNoise, signature: signature,
-    coreMatch: coreMatch, findCoreMatch: findCoreMatch
+    coreMatch: coreMatch, findCoreMatch: findCoreMatch,
+    optimizeForSend: optimizeForSend
   };
   root.DSR_SIMILARITY = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

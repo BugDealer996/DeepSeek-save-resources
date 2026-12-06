@@ -11,6 +11,7 @@ const DEFAULT_SETTINGS = {
   enabled: true,
   cacheEnabled: true,
   compressEnabled: true,
+  optimizeSend: true,
   keepRecent: 2,
   compressRatio: 0.25
 };
@@ -25,9 +26,10 @@ const DEFAULT_STATS = {
   fileBlocks: 0
 };
 
-const MAX_CACHE_ENTRIES = 500;
-const MAX_HISTORY_ENTRIES = 100;
-const MAX_SEEN_ENTRIES = 200;
+const MAX_CACHE_ENTRIES = 300;
+const MAX_HISTORY_ENTRIES = 60;
+const MAX_SEEN_ENTRIES = 150;
+const SEEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 天后自动过期，避免长期占用磁盘
 const DUPLICATE_THRESHOLD = 0.9;
 
 function storageGet(keys) {
@@ -54,7 +56,17 @@ async function getHistory() {
 }
 async function getSeen() {
   const { dsr_seen } = await storageGet('dsr_seen');
-  return dsr_seen && typeof dsr_seen === 'object' ? dsr_seen : {};
+  if (!dsr_seen || typeof dsr_seen !== 'object') return {};
+  const now = Date.now();
+  let changed = false;
+  const live = {};
+  Object.keys(dsr_seen).forEach(function (k) {
+    if (now - (dsr_seen[k].at || 0) < SEEN_TTL_MS) live[k] = dsr_seen[k];
+    else changed = true;
+  });
+  // 顺手把过期项写回，磁盘不会越用越大。
+  if (changed) storageSet({ dsr_seen: live });
+  return live;
 }
 
 async function trimCache(cache) {
@@ -65,10 +77,15 @@ async function trimCache(cache) {
 }
 
 async function trimSeen(seen) {
-  const entries = Object.entries(seen);
-  if (entries.length <= MAX_SEEN_ENTRIES) return seen;
-  entries.sort((a, b) => (a[1].at || 0) - (b[1].at || 0));
-  return Object.fromEntries(entries.slice(entries.length - MAX_SEEN_ENTRIES));
+  const now = Date.now();
+  let entries = Object.entries(seen).filter(function (kv) {
+    return now - (kv[1].at || 0) < SEEN_TTL_MS;
+  });
+  if (entries.length > MAX_SEEN_ENTRIES) {
+    entries.sort((a, b) => (a[1].at || 0) - (b[1].at || 0));
+    entries = entries.slice(entries.length - MAX_SEEN_ENTRIES);
+  }
+  return Object.fromEntries(entries);
 }
 
 function scopeOf(entry, msgScope) {
