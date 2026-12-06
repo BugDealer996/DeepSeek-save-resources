@@ -45,25 +45,31 @@
         preview.length > 180 ? preview.slice(0, 180) + '…' : preview;
 
       var actions = overlay.querySelector('.dsr-actions');
+      // The value a button returns is supplied by the caller, never inferred
+      // from its label. Previously "继续问" was wired to 'cancel', which made
+      // clicking it silently cancel the request.
+      var primaryAction = info.primaryAction || 'continue';
+      var ghostAction = info.ghostAction || 'cancel';
+
       var primary = document.createElement('button');
       primary.className = 'dsr-btn dsr-btn-primary';
       primary.textContent = info.primaryText || T('btnContinue');
       primary.addEventListener('click', function () {
-        if (info.saveFeedback) {
+        if (primaryAction === 'cache') {
           primary.classList.add('dsr-saved-btn');
           primary.textContent = '✓ ' + T('savedToast');
           var icon = overlay.querySelector('.dsr-icon');
           if (icon) icon.classList.add('dsr-joy');
           setTimeout(function () { close('cache'); }, 480);
         } else {
-          close('continue');
+          close(primaryAction);
         }
       });
 
       var ghost = document.createElement('button');
       ghost.className = 'dsr-btn dsr-btn-ghost';
       ghost.textContent = info.ghostText || T('btnCancel');
-      ghost.addEventListener('click', function () { close('cancel'); });
+      ghost.addEventListener('click', function () { close(ghostAction); });
 
       actions.appendChild(primary);
       actions.appendChild(ghost);

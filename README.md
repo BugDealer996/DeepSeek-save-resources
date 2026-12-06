@@ -51,7 +51,8 @@
 - `src/inject.js` — MAIN world hook `fetch` / `XHR`，在用户决定前暂停请求
 - `src/content.js` — 编排层：上传决策与发送拦截的调度
 - `src/uploadGate.js` — 上传门控：暂缓事件、原样放行或取消（高内聚，不依赖业务）
-- `src/confirmDialog.js` — 确认弹窗 UI（上传/发送共用，单一职责）
+- `src/confirmDialog.js` — 确认弹窗 UI（上传/发送共用，按钮返回值由调用方指定，文案与行为严格一致）
+- `src/decisionMemo.js` — 短期决策记忆：一次确认覆盖同一内容的整批重复事件（input+change、fetch+XHR），杜绝反复弹窗
 - `src/background.js` — 缓存、统计、设置、轻量历史
 - `src/similarity.js` — 纯本地相似度与紧凑指纹
 - `src/sites.js` — AI 站点识别与「AI + 对话」范围键

@@ -13,6 +13,7 @@
   const PARSER = window.AITidyFileParser;
   const GATE = window.DSR_UPLOAD_GATE;
   const DIALOG = window.DSR_CONFIRM_DIALOG;
+  const MEMO = window.DSR_DECISION_MEMO;
   const LANG = (window.DSR_I18N && window.DSR_I18N.lang) || 'en';
 
   let settings = {
@@ -20,7 +21,19 @@
     keepRecent: 2, compressRatio: 0.25
   };
   let seenCount = 0;
-  const allowed = new Map();
+  // One user action fires many events (input+change, fetch+XHR, framework
+  // re-dispatches). A single decision must cover that whole burst, for both
+  // files and prompts — otherwise "continue" keeps getting re-intercepted.
+  const decisionMemo = (MEMO && MEMO.createMemo)
+    ? MEMO.createMemo(20000, function (text) {
+        if (!text) return '';
+        if (SIM && SIM.signature) {
+          const sig = SIM.signature(text, 1600);
+          return sig.len + ':' + sig.text;
+        }
+        return text.length + ':' + text.slice(0, 1600);
+      })
+    : null;
 
   function ctx() {
     const url = location.href;
@@ -163,27 +176,12 @@
     sendToBg(Object.assign({ type: 'RECORD_DECISION' }, msg));
   }
 
-  function allowKey(text) {
-    if (!text) return '';
-    if (SIM && SIM.signature) {
-      const sig = SIM.signature(text, 1600);
-      return sig.len + ':' + sig.text;
-    }
-    return text.length + ':' + text.slice(0, 1600);
+  function remembered(text) {
+    return decisionMemo ? decisionMemo.get(text) : '';
   }
 
-  function isAllowed(text) {
-    const key = allowKey(text);
-    if (!key) return false;
-    const at = allowed.get(key);
-    // 只用来挡住同一次发送里 fetch/XHR 双通道重复弹窗。
-    // 之前 5 分钟的豁免会让用户短时间内再次发送相同内容也不拦截。
-    return !!at && Date.now() - at < 2 * 1000;
-  }
-
-  function allow(text) {
-    const key = allowKey(text);
-    if (key) allowed.set(key, Date.now());
+  function remember(text, action) {
+    if (decisionMemo) decisionMemo.set(text, action);
   }
 
   async function handleDuplicate(text, info) {
@@ -203,9 +201,13 @@
       desc: info.exact
         ? T('hitDescExact')
         : T('hitDescSimilar').replace('{score}', Math.round((info.score || 0) * 100) + '%'),
-      saveFeedback: !!info.canUseCache && base.siteId === 'deepseek',
-      primaryText: info.canUseCache && base.siteId === 'deepseek' ? T('btnUseCache') : T('btnContinue'),
-      ghostText: info.canUseCache && base.siteId === 'deepseek' ? T('btnResend') : T('btnCancel')
+      // Button label and its returned action are set together. The primary
+      // "不问了" replays cache; the ghost "继续问" MUST continue (send), never
+      // cancel — the old code hard-coded ghost to cancel.
+      primaryText: info.canUseCache ? T('btnUseCache') : T('btnContinue'),
+      primaryAction: info.canUseCache ? 'cache' : 'continue',
+      ghostText: info.canUseCache ? T('btnResend') : T('btnCancel'),
+      ghostAction: info.canUseCache ? 'continue' : 'cancel'
     });
     window.postMessage({ __dsr: true, type: 'DSR_MODAL_OPEN', id: info.id }, '*');
     const decision = await askDuplicate(meta);
@@ -215,7 +217,9 @@
       score: meta.score, fileName: meta.fileName, text: text,
       tokens: info.tokens || 0
     });
-    if (decision !== 'cancel') allow(text);
+    // Record the decision so the rest of this event burst (fetch+XHR,
+    // framework re-dispatch) reuses it instead of opening the dialog again.
+    remember(text, decision === 'cancel' ? 'cancel' : (decision === 'cache' ? 'cache' : 'continue'));
     return decision;
   }
 
@@ -265,7 +269,12 @@
       if (hash) result.hash = hash;
     }
 
-    if (prompt && isAllowed(prompt)) {
+    // Reuse the decision made moments ago for this same prompt. A 'cancel'
+    // here means the user already dismissed this exact send — keep it blocked
+    // for this event burst rather than reopening the dialog.
+    const prior = prompt ? remembered(prompt) : '';
+    if (prior) {
+      if (prior === 'cancel') result.action = 'cancel';
       window.postMessage(result, '*');
       return;
     }
@@ -332,10 +341,10 @@
           conversationId: base.conversationId, kind: 'prompt'
         });
       }
-      // 双通道（fetch + XHR）短暂豁免，避免同一次发送弹两次。
-      allow(decisionText);
+      // The decision (including the optimized body text) is memoised inside
+      // handleDuplicate, so both fetch and XHR reuse it. No extra allowlist.
       if (result.body) {
-        try { allow(getPrompt(result.body)); } catch (e) { /* ignore */ }
+        try { remember(getPrompt(result.body), 'continue'); } catch (e) { /* ignore */ }
       }
     }
 
@@ -377,8 +386,15 @@
     }
     if (!parsed.length) return true; // nothing parseable: let it through
 
-    // Oldest-first baseline: first upload of a file is remembered, the next
-    // one in the same AI + same chat is flagged.
+    // STEP 1 — reuse a decision already made for this exact content.
+    // One picker action fires input+change and frameworks re-dispatch again;
+    // all of those carry the same text, so they must share one decision.
+    for (const pf of parsed) {
+      const prior = remembered(pf.text);
+      if (prior) return prior !== 'cancel';
+    }
+
+    // STEP 2 — baseline lookup: has a ≥90% similar file been seen in this chat?
     let hit = null;
     for (const pf of parsed) {
       const dup = await sendToBg({
@@ -392,6 +408,9 @@
 
     if (!hit) {
       recordFileBaselines(base, parsed);
+      // Remember "pass" so a re-dispatch of this same file is not compared
+      // against the baseline we just wrote (that self-match caused the loop).
+      parsed.forEach(function (pf) { remember(pf.text, 'continue'); });
       return true;
     }
 
@@ -402,7 +421,9 @@
       desc: T('uploadDesc'),
       preview: hit.entry.preview || names,
       primaryText: T('btnUploadContinue'),
+      primaryAction: 'continue',
       ghostText: T('btnUploadCancel'),
+      ghostAction: 'cancel',
       score: hit.score,
       exact: hit.exact,
       fileName: hit.pf.name
@@ -414,8 +435,11 @@
       score: hit.score, fileName: hit.pf.name, text: hit.pf.text, tokens: 0
     });
 
+    // STEP 3 — write the decision for every file in this batch, so the
+    // framework's follow-up events reuse it instead of reopening the dialog.
+    parsed.forEach(function (pf) { remember(pf.text, decision === 'cancel' ? 'cancel' : 'continue'); });
+
     if (decision === 'cancel') return false;
-    // Continued: this batch is now the baseline for future uploads.
     recordFileBaselines(base, parsed);
     return true;
   }
