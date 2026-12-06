@@ -24,6 +24,8 @@
 
   var RESET_KEY = 'dsr_attachment_reset_v1';
   var RESET_MAX_AGE_MS = 120000;
+  var FILE_DB = 'dsr_pending_files_db';
+  var FILE_STORE = 'pending';
 
   function sameFile(a, b) {
     if (!a || !b || !a.name || !b.name || a.name !== b.name) return false;
@@ -230,23 +232,173 @@
     return false;
   }
 
-  function getStore(doc) {
-    try {
-      return (doc && doc.defaultView && doc.defaultView.sessionStorage) ||
-        (typeof sessionStorage !== 'undefined' ? sessionStorage : null);
-    } catch (e) { return null; }
+  function getStores(doc) {
+    var view = doc && doc.defaultView;
+    var out = [];
+    try { if (view && view.sessionStorage) out.push(view.sessionStorage); } catch (e) { /* ignore */ }
+    try { if (view && view.localStorage) out.push(view.localStorage); } catch (e) { /* ignore */ }
+    try { if (typeof sessionStorage !== 'undefined') out.push(sessionStorage); } catch (e) { /* ignore */ }
+    try { if (typeof localStorage !== 'undefined') out.push(localStorage); } catch (e) { /* ignore */ }
+    return out.filter(function (s, i, arr) { return s && arr.indexOf(s) === i; });
   }
 
+  function writeDraft(stores, payload) {
+    var raw = JSON.stringify(payload);
+    var wrote = false;
+    stores.forEach(function (st) {
+      try { st.setItem(RESET_KEY, raw); wrote = true; } catch (e) { /* ignore */ }
+    });
+    return wrote;
+  }
+
+  function readDraft(stores) {
+    for (var i = 0; i < stores.length; i += 1) {
+      var raw = null;
+      try { raw = stores[i].getItem(RESET_KEY); } catch (e) { /* ignore */ }
+      if (raw) return { raw: raw, store: stores[i] };
+    }
+    return null;
+  }
+
+  function clearDraft(stores) {
+    stores.forEach(function (st) {
+      try { st.removeItem(RESET_KEY); } catch (e) { /* ignore */ }
+    });
+  }
+
+  function openFileDb() {
+    return new Promise(function (resolve, reject) {
+      if (typeof indexedDB === 'undefined') { reject(new Error('no indexedDB')); return; }
+      var req;
+      try { req = indexedDB.open(FILE_DB, 1); } catch (e) { reject(e); return; }
+      req.onupgradeneeded = function () {
+        var db = req.result;
+        if (!db.objectStoreNames.contains(FILE_STORE)) db.createObjectStore(FILE_STORE, { keyPath: 'id' });
+      };
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { reject(req.error); };
+    });
+  }
+
+  function idbPut(record) {
+    return openFileDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction(FILE_STORE, 'readwrite');
+        tx.objectStore(FILE_STORE).put(record);
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = function () { reject(tx.error); };
+        tx.onabort = function () { reject(tx.error); };
+      });
+    });
+  }
+
+  /** Read and consume the preserved files in one transaction. */
+  function idbTake(id) {
+    return openFileDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction(FILE_STORE, 'readwrite');
+        var store = tx.objectStore(FILE_STORE);
+        var record = null;
+        var req = store.get(id);
+        req.onsuccess = function () {
+          record = req.result || null;
+          if (record) { try { store.delete(id); } catch (e) { /* ignore */ } }
+        };
+        tx.oncomplete = function () { resolve(record); };
+        tx.onerror = function () { reject(tx.error); };
+        tx.onabort = function () { reject(tx.error); };
+      });
+    });
+  }
+
+  /** Save other pending attachments so a page reset does not lose them. */
+  function captureOtherFiles(dupeFile, doc, draftId) {
+    if (!draftId) return Promise.resolve(false);
+    var d = doc || (typeof document !== 'undefined' ? document : null);
+    var files = [];
+    try {
+      var inputs = d && d.querySelectorAll ? Array.prototype.slice.call(d.querySelectorAll('input[type="file"]')) : [];
+      inputs.forEach(function (inp) {
+        Array.prototype.slice.call(inp.files || []).forEach(function (f) {
+          if (!sameFile(f, dupeFile)) files.push(f);
+        });
+      });
+    } catch (e) { /* ignore */ }
+    if (!files.length) return Promise.resolve(false);
+    var view = d && d.defaultView;
+    var href = (view && view.location && view.location.href) || '';
+    return idbPut({ id: draftId, ts: Date.now(), url: href, files: files })
+      .then(function () { return true; }, function () { return false; });
+  }
+
+  /** Re-add preserved attachments after the reset reload. */
+  function restoreOtherFiles(doc, draftId) {
+    if (!draftId) return Promise.resolve(false);
+    return idbTake(draftId).then(function (rec) {
+      if (!rec || !rec.files || !rec.files.length) return false;
+      var d = doc || (typeof document !== 'undefined' ? document : null);
+      var view = d && d.defaultView;
+      var href = (view && view.location && view.location.href) || '';
+      if (Date.now() - (rec.ts || 0) > RESET_MAX_AGE_MS) return false;
+      if (rec.url && href && rec.url !== href) return false;
+
+      var inputs = [];
+      try {
+        inputs = d && d.querySelectorAll ? Array.prototype.slice.call(d.querySelectorAll('input[type="file"]')) : [];
+      } catch (e) { /* ignore */ }
+      var target = null;
+      inputs.forEach(function (inp) {
+        if (target || inp.disabled) return;
+        if (!inp.files || !inp.files.length) target = inp;
+      });
+      if (!target) target = inputs[0];
+      if (!target) return false;
+
+      var DT = (view && view.DataTransfer) || (typeof DataTransfer !== 'undefined' ? DataTransfer : null);
+      if (!DT) return false;
+      var dt = new DT();
+      rec.files.forEach(function (f) { try { dt.items.add(f); } catch (e) { /* ignore */ } });
+      if (!dt.files || !dt.files.length) return false;
+      try { target.files = dt.files; } catch (e) { return false; }
+
+      var E = (view && view.Event) || (typeof Event !== 'undefined' ? Event : null);
+      if (E) {
+        target.dispatchEvent(new E('change', { bubbles: true }));
+        target.dispatchEvent(new E('input', { bubbles: true }));
+      }
+      return true;
+    }, function () { return false; });
+  }
+
+  /** Includes open shadow roots; some AI editors live inside web components. */
   function editorList(doc) {
     if (!doc || typeof doc.querySelectorAll !== 'function') return [];
-    try {
-      return Array.prototype.slice.call(doc.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]'));
-    } catch (e) { return []; }
+    var out = [];
+    var seen = [];
+    function collect(root) {
+      var found = [];
+      try {
+        found = Array.prototype.slice.call(root.querySelectorAll(
+          'textarea, input[type="text"], input[type="search"], input:not([type]), [contenteditable="true"], [role="textbox"]'
+        ));
+      } catch (e) { return; }
+      found.forEach(function (el) {
+        if (seen.indexOf(el) !== -1) return;
+        seen.push(el);
+        out.push(el);
+      });
+      found.forEach(function (el) {
+        try { if (el.shadowRoot) collect(el.shadowRoot); } catch (e) { /* ignore */ }
+      });
+    }
+    collect(doc);
+    return out;
   }
 
   function editorValue(el) {
     if (!el) return '';
-    if (String(el.tagName || '').toLowerCase() === 'textarea') return String(el.value || '');
+    var tag = editorTag(el);
+    if (tag === 'textarea' || tag === 'input') return String(el.value || '');
     return String(el.innerText != null ? el.innerText : (el.textContent || ''));
   }
 
@@ -257,32 +409,36 @@
   /** Save unsent text so a page reset does not lose what the user typed. */
   function captureComposer(doc, file) {
     var d = doc || (typeof document !== 'undefined' ? document : null);
-    var st = getStore(d);
-    if (!st) return false;
+    var stores = getStores(d);
+    if (!stores.length) return false;
+    var tagCounts = {};
     var editors = editorList(d).map(function (el) {
+      var tag = editorTag(el);
+      var idx = tagCounts[tag] || 0;
+      tagCounts[tag] = idx + 1;
       return {
-        tag: editorTag(el),
-        placeholder: String(el.getAttribute && el.getAttribute('placeholder') || ''),
+        tag: tag,
+        tagIndex: idx,
+        placeholder: String((el.getAttribute && el.getAttribute('placeholder')) || ''),
         value: editorValue(el)
       };
     });
     var view = d && d.defaultView;
+    var draftId = 'dsr-' + Date.now() + '-' + Math.random().toString(36).slice(2);
     var payload = {
+      id: draftId,
       ts: Date.now(),
       url: (view && view.location && view.location.href) || '',
       file: (file && file.name) || '',
       scrollY: (view && typeof view.scrollY === 'number') ? view.scrollY : 0,
       editors: editors
     };
-    try {
-      st.setItem(RESET_KEY, JSON.stringify(payload));
-      return true;
-    } catch (e) { return false; }
+    return writeDraft(stores, payload) ? draftId : false;
   }
 
   function setValue(el, value) {
     try {
-      if (editorTag(el) === 'textarea') {
+      if (editorTag(el) === 'textarea' || editorTag(el) === 'input') {
         var proto = Object.getPrototypeOf(el);
         var desc = Object.getOwnPropertyDescriptor(proto, 'value');
         if (desc && typeof desc.set === 'function') desc.set.call(el, value);
@@ -303,42 +459,57 @@
   /** Restore the composer after a reset-page reload. Safe to call on every load. */
   function restoreComposer(doc) {
     var d = doc || (typeof document !== 'undefined' ? document : null);
-    var st = getStore(d);
-    if (!st) return false;
-    var raw;
-    try { raw = st.getItem(RESET_KEY); } catch (e) { return false; }
-    if (!raw) return false;
-    try { st.removeItem(RESET_KEY); } catch (e) { /* ignore */ }
+    var stores = getStores(d);
+    if (!stores.length) return false;
+    var found = readDraft(stores);
+    if (!found) return false;
 
     var saved;
-    try { saved = JSON.parse(raw); } catch (e) { return false; }
+    try { saved = JSON.parse(found.raw); } catch (e) { clearDraft(stores); return false; }
+    clearDraft(stores);
     if (!saved || !saved.editors || !Array.isArray(saved.editors)) return false;
+    // Other pending attachments were saved to IndexedDB before the reload.
+    // Re-add them now; fire-and-forget so text restoration is never delayed.
+    restoreOtherFiles(d, saved.id);
     var view = d && d.defaultView;
     var href = (view && view.location && view.location.href) || '';
     if (Date.now() - (saved.ts || 0) > RESET_MAX_AGE_MS) return false;
     if (saved.url && href && saved.url !== href) return false;
 
+    var pending = saved.editors.filter(function (s) { return !!s.value; });
+    if (!pending.length) return false;
+
     var restored = 0;
     function attempt(tries) {
       var current = editorList(d);
       var matched = 0;
-      saved.editors.forEach(function (s) {
-        if (!s.value) return;
+      pending.forEach(function (s) {
+        var target = null;
+        // First: exact tag + placeholder (most sites keep the same placeholder).
         for (var i = 0; i < current.length; i += 1) {
           var el = current[i];
           if (editorTag(el) !== s.tag) continue;
-          var ph = String(el.getAttribute && el.getAttribute('placeholder') || '');
+          var ph = String((el.getAttribute && el.getAttribute('placeholder')) || '');
           if (ph !== (s.placeholder || '')) continue;
           if (editorValue(el)) continue;
-          if (setValue(el, s.value)) { matched += 1; restored += 1; }
+          target = el;
           break;
         }
+        // Fallback: same editor type by index, when the placeholder changes
+        // between page loads (common with localised / dynamic placeholders).
+        if (!target) {
+          var sameTag = current.filter(function (el) { return editorTag(el) === s.tag; });
+          var cand = sameTag[s.tagIndex || 0];
+          if (cand && !editorValue(cand)) target = cand;
+        }
+        if (target && setValue(target, s.value)) { matched += 1; restored += 1; }
       });
-      if (matched === 0 && tries < 40) {
+      // Keep polling while the editor DOM is still being built, up to 10s.
+      if (matched < pending.length && tries < 100) {
         setTimeout(function () { attempt(tries + 1); }, 100);
         return;
       }
-      if (matched && view && typeof view.scrollTo === 'function') {
+      if (restored && view && typeof view.scrollTo === 'function') {
         try { view.scrollTo(0, saved.scrollY || 0); } catch (e) { /* ignore */ }
       }
       if (restored && view) {
@@ -356,18 +527,23 @@
    */
   function hardReset(file, doc) {
     var d = doc || (typeof document !== 'undefined' ? document : null);
-    captureComposer(d, file);
-    var view = d && d.defaultView;
-    try {
-      if (view && view.location && typeof view.location.reload === 'function') {
-        view.location.reload();
-      } else if (typeof location !== 'undefined' && typeof location.reload === 'function') {
-        location.reload();
-      } else {
-        return false;
-      }
-    } catch (e) { return false; }
-    return true;
+    var draftId = captureComposer(d, file);
+    function reload() {
+      var view = d && d.defaultView;
+      try {
+        if (view && view.location && typeof view.location.reload === 'function') {
+          view.location.reload();
+        } else if (typeof location !== 'undefined' && typeof location.reload === 'function') {
+          location.reload();
+        } else {
+          return false;
+        }
+      } catch (e) { return false; }
+      return true;
+    }
+    // Wait until other files are safely stored before unloading the page.
+    if (!draftId) return Promise.resolve(reload());
+    return captureOtherFiles(file, d, draftId).then(reload, reload);
   }
 
   if (typeof document !== 'undefined' && document.addEventListener) {
@@ -432,6 +608,8 @@
     removeAttachment: removeAttachment,
     captureComposer: captureComposer,
     restoreComposer: restoreComposer,
+    captureOtherFiles: captureOtherFiles,
+    restoreOtherFiles: restoreOtherFiles,
     hardReset: hardReset,
     deleteStaleChips: deleteStaleChips,
     RESET_KEY: RESET_KEY

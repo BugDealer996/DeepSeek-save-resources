@@ -215,10 +215,11 @@ test('force removes the stale chip if no X click takes effect', async () => {
   assert.equal(input.value, '');
 });
 
-function makeResetDoc(textareaValue) {
+function makeResetDoc(textareaValue, opts) {
+  opts = opts || {};
   class FakeEvent { constructor(type, init) { this.type = type; this.init = init || {}; } }
   const store = new Map();
-  const sessionStorage = {
+  const storage = {
     getItem(k) { return store.has(k) ? store.get(k) : null; },
     setItem(k, v) { store.set(k, String(v)); },
     removeItem(k) { store.delete(k); }
@@ -227,12 +228,17 @@ function makeResetDoc(textareaValue) {
     tagName: 'TEXTAREA', value: textareaValue || '',
     attrs: { placeholder: 'Ask anything' }
   });
-  const body = new El({ tagName: 'BODY', children: [textarea] });
+  const textInput = new El({
+    tagName: 'INPUT', type: 'text', value: opts.title || '',
+    attrs: { placeholder: 'Title' }
+  });
+  const body = new El({ tagName: 'BODY', children: [textarea, textInput] });
   let reloads = 0;
   const view = {
     Event: FakeEvent,
     MouseEvent: FakeEvent,
-    sessionStorage,
+    sessionStorage: opts.storage === 'local' ? undefined : storage,
+    localStorage: opts.storage === 'local' ? storage : undefined,
     scrollY: 0,
     scrollTo() {},
     location: { href: 'https://chat.example.com/c/123', reload() { reloads += 1; } }
@@ -241,16 +247,16 @@ function makeResetDoc(textareaValue) {
     body,
     defaultView: view,
     querySelectorAll(sel) {
-      if (sel.indexOf('textarea') === -1) return [];
-      return [textarea];
+      if (sel.indexOf('textarea') !== -1 || sel.indexOf('input') !== -1) return [textarea, textInput];
+      return [];
     }
   };
-  return { doc, store, textarea, sessionStorage, reloads: () => reloads };
+  return { doc, store, textarea, textInput, storage, reloads: () => reloads };
 }
 
 test('hard reset saves unsent text and restores it after reload', async () => {
   const before = makeResetDoc('请解释这段代码');
-  assert.equal(ATT.hardReset({ name: 'report.pdf' }, before.doc), true);
+  assert.equal(await ATT.hardReset({ name: 'report.pdf' }, before.doc), true);
   assert.equal(before.reloads(), 1);
   assert.equal(JSON.parse(before.store.get(ATT.RESET_KEY)).editors[0].value, '请解释这段代码');
 
@@ -262,6 +268,101 @@ test('hard reset saves unsent text and restores it after reload', async () => {
   assert.equal(after.textarea.value, '请解释这段代码');
   assert.ok(after.textarea.events.some(e => e.type === 'input'));
   assert.equal(after.store.has(ATT.RESET_KEY), false, 'restore marker is consumed once');
+});
+
+test('other text inputs are restored too, not just the main composer', async () => {
+  const before = makeResetDoc('主问题', { title: '未发送的标题' });
+  await ATT.hardReset({ name: 'a.pdf' }, before.doc);
+
+  const after = makeResetDoc('', { title: '' });
+  before.store.forEach(function (v, k) { after.store.set(k, v); });
+  ATT.restoreComposer(after.doc);
+  await new Promise(resolve => setTimeout(resolve, 50));
+
+  assert.equal(after.textarea.value, '主问题');
+  assert.equal(after.textInput.value, '未发送的标题', 'secondary input must survive the reset');
+});
+
+test('draft still survives when sessionStorage is unavailable', async () => {
+  const before = makeResetDoc('只用 localStorage', { storage: 'local' });
+  assert.equal(await ATT.hardReset({ name: 'b.pdf' }, before.doc), true);
+  assert.equal(before.store.has(ATT.RESET_KEY), true, 'draft written to localStorage');
+
+  const after = makeResetDoc('', { storage: 'local' });
+  before.store.forEach(function (v, k) { after.store.set(k, v); });
+  ATT.restoreComposer(after.doc);
+  await new Promise(resolve => setTimeout(resolve, 50));
+
+  assert.equal(after.textarea.value, '只用 localStorage');
+});
+
+test('other uploaded files are preserved across the reset', async () => {
+  const data = new Map();
+  const fakeIndexedDB = {
+    open() {
+      const req = {};
+      setTimeout(() => {
+        const db = {
+          objectStoreNames: { contains: () => data.size > 0 || true },
+          createObjectStore() { return {}; },
+          transaction() {
+            const store = {
+              put(rec) { data.set(rec.id, rec); },
+              get(id) {
+                const r = {};
+                queueMicrotask(() => { r.result = data.get(id) || null; if (r.onsuccess) r.onsuccess(); });
+                return r;
+              },
+              delete(id) { data.delete(id); }
+            };
+            const tx = { objectStore() { return store; } };
+            setTimeout(() => { if (tx.oncomplete) tx.oncomplete(); }, 0);
+            return tx;
+          }
+        };
+        req.result = db;
+        if (req.onupgradeneeded) req.onupgradeneeded();
+        if (req.onsuccess) req.onsuccess();
+      }, 0);
+      return req;
+    }
+  };
+  const savedIndexedDB = global.indexedDB;
+  global.indexedDB = fakeIndexedDB;
+
+  class FakeEvent { constructor(type) { this.type = type; } }
+  class FakeDT {
+    constructor() { this._files = []; this.items = { add: f => this._files.push(f) }; }
+    get files() { return this._files; }
+  }
+
+  const dupe = { name: 'dupe.pdf', size: 1 };
+  const other = { name: 'other.docx', size: 2 };
+  const dupeInput = new El({ tagName: 'INPUT', type: 'file', files: [dupe] });
+  const otherInput = new El({ tagName: 'INPUT', type: 'file', files: [other] });
+  const beforeDoc = {
+    querySelectorAll(sel) { return sel === 'input[type="file"]' ? [dupeInput, otherInput] : []; },
+    defaultView: { Event: FakeEvent, location: { href: 'https://chat.example.com/c/123' } }
+  };
+
+  const restInput = new El({ tagName: 'INPUT', type: 'file', files: [] });
+  const afterDoc = {
+    querySelectorAll(sel) { return sel === 'input[type="file"]' ? [restInput] : []; },
+    defaultView: {
+      Event: FakeEvent,
+      DataTransfer: FakeDT,
+      location: { href: 'https://chat.example.com/c/123' }
+    }
+  };
+
+  try {
+    assert.equal(await ATT.captureOtherFiles(dupe, beforeDoc, 'keep-files-1'), true);
+    assert.equal(await ATT.restoreOtherFiles(afterDoc, 'keep-files-1'), true);
+    assert.deepEqual(restInput.files.map(f => f.name), ['other.docx']);
+    assert.ok(restInput.events.some(e => e.type === 'change'));
+  } finally {
+    global.indexedDB = savedIndexedDB;
+  }
 });
 
 test('a chat message mentioning the filename is never deleted as a chip', async () => {
