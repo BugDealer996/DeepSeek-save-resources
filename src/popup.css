@@ -52,7 +52,7 @@ body::-webkit-scrollbar-thumb { background: var(--scroll); border-radius: 4px; }
   box-shadow: 0 8px 20px rgba(67, 99, 245, .32), inset 0 1px 0 rgba(255, 255, 255, .45);
   animation: dsr-breathe 3.4s ease-in-out infinite;
 }
-.mark svg { width: 22px; height: 22px; }
+.mark svg { width: 24px; height: 24px; }
 @keyframes dsr-breathe {
   0%, 100% { transform: scale(1); box-shadow: 0 8px 20px rgba(67, 99, 245, .28), inset 0 1px 0 rgba(255,255,255,.45); }
   50% { transform: scale(1.06); box-shadow: 0 10px 26px rgba(67, 99, 245, .42), inset 0 1px 0 rgba(255,255,255,.62); }

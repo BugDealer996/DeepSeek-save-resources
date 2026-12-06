@@ -57,7 +57,12 @@
       badge.title = LANG === 'zh' ? 'AI Save Resources 正在工作' : 'AI Save Resources is active';
       (document.body || document.documentElement).appendChild(badge);
     }
-    badge.textContent = seenCount > 0 ? '⚡' + seenCount : '⚡';
+    // A filled SVG stays crisp at small sizes; the ⚡ glyph renders as a
+    // blurry platform emoji on some systems.
+    const count = seenCount > 0 ? '<span class="dsr-badge-count">' + seenCount + '</span>' : '';
+    badge.innerHTML =
+      '<svg class="dsr-bolt" viewBox="0 0 24 24" aria-hidden="true">' +
+        '<path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>' + count;
   }
 
   function flashBadge() {
@@ -157,7 +162,7 @@
       overlay.className = 'dsr-overlay';
       overlay.innerHTML =
         '<div class="dsr-card" role="dialog" aria-modal="true">' +
-          '<div class="dsr-icon"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+          '<div class="dsr-icon"><svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">' +
             '<path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></div>' +
           '<h2 class="dsr-title"></h2>' +
           '<p class="dsr-desc"></p>' +

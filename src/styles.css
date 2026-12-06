@@ -21,8 +21,15 @@
   backdrop-filter: blur(18px) saturate(180%);
   color: var(--dsr-brand); font: 700 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   pointer-events: none;
+  gap: 3px;
   animation: dsr-badge-breathe 3.4s ease-in-out infinite;
 }
+.dsr-bolt {
+  width: 15px; height: 15px; flex: none;
+  fill: currentColor; stroke: none;
+  filter: drop-shadow(0 1px 1px rgba(20, 30, 70, .18));
+}
+.dsr-badge-count { font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .dsr-badge-live { animation: dsr-badge-pop .7s cubic-bezier(.16, 1, .3, 1); }
 @keyframes dsr-badge-breathe {
   0%, 100% { transform: scale(1); box-shadow: var(--dsr-shadow); }
