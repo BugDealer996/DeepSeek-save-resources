@@ -26,8 +26,9 @@ async function main() {
       window.__site.resetChips();
       window.__chipStyle=${JSON.stringify(style)};
       window.__dialog.log=[];window.__dialog.lastResolved=null;
-      document.getElementById('composer').value='请分析这两份报告';
-      if(window.__memo)window.__memo.clear();
+    document.getElementById('composer').value='请分析这两份报告';
+    window.__siteDecoys={preview:0,copy:0,edit:0};
+    if(window.__memo)window.__memo.clear();
       var ov=document.querySelector('.dsr-overlay');if(ov)ov.parentNode.removeChild(ov);
       return true;
     })()`);
@@ -62,7 +63,8 @@ async function main() {
       removed: window.__site.removed,
       text: document.getElementById('composer').value,
       resolved: window.__dialog.lastResolved,
-      arrivals: window.__site.arrivals.length
+      arrivals: window.__site.arrivals.length,
+      decoys: window.__siteDecoys
     })`);
   }
 
@@ -82,7 +84,8 @@ async function main() {
       expect: '弹窗，取消后对应卡片被叉掉，正文保留',
       pass: dialogShown && clicked && s.chips.indexOf(name) < 0 &&
             s.removed.indexOf(name) >= 0 && s.text === '请分析这两份报告' &&
-            s.resolved === 'cancel',
+            s.resolved === 'cancel' &&
+            s.decoys.preview === 0 && s.decoys.copy === 0 && s.decoys.edit === 0,
       data: { dialogShown, clicked, ...s }
     });
   }

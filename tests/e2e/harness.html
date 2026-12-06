@@ -9,7 +9,20 @@
   <input type="file" id="plainFile" multiple>
 </div>
 <div id="shadowHost"></div>
+<!-- Mimic already-sent messages that QUOTE the same file name and carry
+     preview/copy/edit buttons. A correct remover must never click these. -->
+<div id="messages" style="border:1px dashed #ccc;padding:8px;width:520px;margin-top:10px">
+  <div id="messageQuote">关于你上传的 ADS2003-TC2_cw_coverage.txt，我已经分析完毕，这是预览内容。</div>
+  <button id="messagePreview" aria-label="Preview file" style="cursor:pointer">预览文件</button>
+  <button id="messageCopy" aria-label="Copy code" style="cursor:pointer">复制代码</button>
+  <button id="messageEdit" aria-label="Edit file" style="cursor:pointer">编辑文件</button>
+</div>
 <script>
+window.__siteDecoys = { preview: 0, copy: 0, edit: 0 };
+['messagePreview','messageCopy','messageEdit'].forEach(function(id){
+  var key = id.replace('message','').toLowerCase();
+  document.getElementById(id).addEventListener('click', function(){ window.__siteDecoys[key]++; });
+});
 // ---- 1. mock chrome API + in-memory background ----
 window.__bg = {
   seen: [],        // {scope, hash, text, kind, fileName}
