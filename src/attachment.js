@@ -1,7 +1,9 @@
 /*
  * attachment.js — best-effort local removal of a just-added upload.
  * Used when the user cancels a duplicate-file warning: clear the real file
- * input(s) and click the visible attachment chip's own remove control.
+ * input(s), then remove the visible attachment chip. Many AI pages render the
+ * X with no aria-label/title/class, so we also click the chip's right edge by
+ * coordinates, which works for plain <div>, <svg> and CSS pseudo-elements.
  * No network calls, no DOM rewriting beyond the current page.
  */
 (function (root, factory) {
@@ -52,39 +54,127 @@
     return n;
   }
 
+  /** Full name, extension-less name and a stable prefix, for truncated chips. */
+  function nameKeys(file) {
+    var name = String((file && file.name) || '');
+    if (!name) return [];
+    var base = name.replace(/\.[^.]+$/, '');
+    var keys = [name, base];
+    if (name.length >= 8) keys.push(name.slice(0, 10));
+    if (base.length >= 8) keys.push(base.slice(0, 10));
+    var out = [];
+    keys.forEach(function (k) {
+      k = k.toLowerCase();
+      if (k && out.indexOf(k) === -1) out.push(k);
+    });
+    return out;
+  }
+
+  function matchesName(text, keys) {
+    var s = String(text || '').trim().toLowerCase();
+    if (!s || s.length > 260) return false;
+    for (var i = 0; i < keys.length; i += 1) {
+      if (keys[i].length >= 6 && s.indexOf(keys[i]) !== -1) return true;
+    }
+    return false;
+  }
+
+  /** Walk up from the label to the smallest card that still contains the X. */
+  function chipBox(el) {
+    var box = el;
+    for (var up = 0; up < 3 && box && box.parentNode; up += 1) {
+      var p = box.parentNode;
+      if (!p.getBoundingClientRect || !box.getBoundingClientRect) break;
+      var br = box.getBoundingClientRect();
+      var pr = p.getBoundingClientRect();
+      if (!br || !pr) break;
+      if (pr.width >= br.width + 16 && pr.width <= 520 && pr.height <= 100 && pr.height >= br.height) {
+        box = p;
+      } else {
+        break;
+      }
+    }
+    return box;
+  }
+
+  function dispatchClick(target, doc, x, y) {
+    var view = doc.defaultView || {};
+    var E = view.MouseEvent || (typeof MouseEvent !== 'undefined' ? MouseEvent : null);
+    if (!E) return false;
+    var opts = { bubbles: true, cancelable: true, clientX: x, clientY: y };
+    try {
+      target.dispatchEvent(new E('pointerdown', opts));
+      target.dispatchEvent(new E('mousedown', opts));
+      target.dispatchEvent(new E('pointerup', opts));
+      target.dispatchEvent(new E('mouseup', opts));
+      target.dispatchEvent(new E('click', opts));
+      return true;
+    } catch (e) {
+      try { target.dispatchEvent(new E('click', opts)); return true; }
+      catch (e2) { return false; }
+    }
+  }
+
+  /**
+   * DeepSeek-style chips often have an unlabelled X. Click the real element
+   * under the chip's right edge (works for SVG and CSS ::after too).
+   */
+  function clickChipRightEdge(chip, doc) {
+    if (!chip || !chip.getBoundingClientRect || !doc.elementFromPoint) return false;
+    var r;
+    try { r = chip.getBoundingClientRect(); } catch (e) { return false; }
+    if (!r || !r.width || !r.height || r.width > 520 || r.height > 100) return false;
+
+    var x = r.right - Math.min(14, r.width / 4);
+    var y = r.top + r.height / 2;
+    var target = null;
+    try { target = doc.elementFromPoint(x, y); } catch (e) { return false; }
+    if (!target) return false;
+    if (target !== chip && chip.contains && !chip.contains(target)) return false;
+
+    // Do not click a large label; only a small icon (or the chip itself when
+    // the X is a pseudo-element) can be the remove affordance.
+    if (target !== chip) {
+      var tr = null;
+      try { tr = target.getBoundingClientRect ? target.getBoundingClientRect() : null; } catch (e) { /* ignore */ }
+      if (tr && (tr.width > 60 || tr.height > 60)) return false;
+    }
+    return dispatchClick(target, doc, x, y);
+  }
+
+  /** Fallback for sites that expose a proper remove button. */
+  function clickLabelledControl(box, chip, doc) {
+    var controls = Array.prototype.slice.call(box.querySelectorAll ? box.querySelectorAll(
+      'button, [role="button"], svg, i, span, [class*="close"], [class*="remove"], [class*="delete"], [aria-label], [title]'
+    ) : []);
+    for (var i = 0; i < controls.length; i += 1) {
+      var c = controls[i];
+      if (c === chip || isOurModal(c) || !isRemoveControl(c)) continue;
+      try {
+        if (typeof c.click === 'function') { c.click(); return true; }
+        return dispatchClick(c, doc, 0, 0);
+      } catch (e) { /* try next */ }
+    }
+    return false;
+  }
+
   /** Click the X on a visible attachment chip whose text includes the filename. */
   function removeVisibleChip(file, doc) {
-    if (!file || !file.name || !doc || typeof doc.querySelectorAll !== 'function') return false;
-    var name = String(file.name);
+    var keys = nameKeys(file);
+    if (!keys.length || !doc || typeof doc.querySelectorAll !== 'function') return false;
     var all = Array.prototype.slice.call(doc.querySelectorAll('body *'));
     var chips = all.filter(function (el) {
       if (isOurModal(el)) return false;
-      var t = (el.textContent || '').trim();
-      return !!t && t.length <= name.length + 80 && t.indexOf(name) !== -1;
+      return matchesName(el.textContent, keys);
     });
     chips.sort(function (a, b) { return depth(b, doc.body) - depth(a, doc.body); });
 
     for (var i = 0; i < chips.length; i += 1) {
       var chip = chips[i];
-      var scope = chip;
-      for (var up = 0; up < 3 && scope && scope.parentNode; up += 1) {
-        scope = scope.parentNode;
-        if (isOurModal(scope)) break;
-        var scopeText = (scope.textContent || '').trim();
-        if (scopeText.length > name.length + 120) break;
-        var controls = Array.prototype.slice.call(scope.querySelectorAll ? scope.querySelectorAll(
-          'button, [role="button"], svg, i, span, [class*="close"], [class*="remove"], [class*="delete"], [aria-label], [title]'
-        ) : []);
-        for (var j = 0; j < controls.length; j += 1) {
-          var c = controls[j];
-          if (c === chip || isOurModal(c) || !isRemoveControl(c)) continue;
-          try {
-            if (typeof c.click === 'function') { c.click(); return true; }
-            var E = (doc.defaultView && doc.defaultView.MouseEvent) || (typeof MouseEvent !== 'undefined' ? MouseEvent : null);
-            if (E) { c.dispatchEvent(new E('click', { bubbles: true })); return true; }
-          } catch (e) { /* try next control */ }
-        }
-      }
+      var box = chipBox(chip);
+      if (!box || isOurModal(box)) continue;
+      if (clickChipRightEdge(box, doc)) return true;
+      if (clickLabelledControl(box, chip, doc)) return true;
     }
     return false;
   }

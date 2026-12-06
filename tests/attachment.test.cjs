@@ -17,6 +17,7 @@ class El {
     this.parentNode = null;
     this.clicked = 0;
     this.events = [];
+    this.rect = opts.rect || null;
     const self = this;
     this.children.forEach(function (c) { c.parentNode = self; });
   }
@@ -47,6 +48,7 @@ class El {
   }
   click() { this.clicked += 1; return true; }
   dispatchEvent(e) { this.events.push(e); return true; }
+  getBoundingClientRect() { return this.rect; }
 }
 
 function makeDoc(file, withModal) {
@@ -127,4 +129,53 @@ test('our own duplicate modal is never mistaken for an attachment chip', () => {
   assert.equal(removed, true);
   assert.equal(s.removeBtn.clicked, 1, 'the real chip X should be clicked');
   assert.equal(s.modalCancel.clicked, 0, 'the modal cancel button must not be re-clicked');
+});
+
+test('clicks an unlabelled X at the chip right edge when the filename is truncated', () => {
+  class FakeEvent {
+    constructor(type, init) { this.type = type; this.init = init || {}; }
+  }
+  const file = { name: 'AIP402TC_Coursework_v2.txt', size: 15800 };
+  const label = new El({
+    tagName: 'SPAN',
+    textContent: 'AIP402TC_Coursewo...',
+    rect: { right: 180, width: 140, height: 20, top: 10 }
+  });
+  const xButton = new El({
+    tagName: 'DIV',
+    textContent: '',
+    rect: { right: 198, width: 12, height: 12, top: 14 }
+  });
+  const chip = new El({
+    tagName: 'DIV',
+    textContent: 'AIP402TC_Coursewo... 15.42KB',
+    children: [label, xButton],
+    rect: { right: 200, width: 160, height: 24, top: 12 }
+  });
+  const input = new El({ tagName: 'INPUT', type: 'file', files: [file] });
+  const body = new El({ tagName: 'BODY', children: [input, chip] });
+
+  let clickedAt = null;
+  const doc = {
+    body,
+    defaultView: { Event: FakeEvent, MouseEvent: FakeEvent },
+    elementFromPoint(x, y) { clickedAt = { x, y }; return xButton; },
+    querySelectorAll(sel) {
+      if (sel === 'input[type="file"]') return [input];
+      if (sel === 'body *') {
+        const out = [];
+        function walk(n) { n.children.forEach(c => { out.push(c); walk(c); }); }
+        walk(body);
+        return out;
+      }
+      return [];
+    }
+  };
+
+  const removed = ATT.removeAttachment(file, input, doc);
+
+  assert.equal(removed, true);
+  assert.ok(clickedAt && clickedAt.x >= 180 && clickedAt.x <= 200, 'clicked near chip right edge');
+  assert.equal(xButton.events.filter(e => e.type === 'click').length, 1);
+  assert.equal(input.value, '');
 });
