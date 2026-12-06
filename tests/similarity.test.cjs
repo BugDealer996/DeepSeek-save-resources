@@ -56,9 +56,16 @@ test('signature samples head, middle and tail of long text', () => {
   assert.ok(sig.text.endsWith('block299'));
 });
 
-test('core match catches rephrased questions with the same numbers', () => {
+test('core match catches rephrased questions that share real content', () => {
   assert.ok(sim.coreMatch('告诉我1+1等于几', '我想知道1+1等于几') >= 0.9);
-  assert.ok(sim.coreMatch('1+1？你知道答案吗？', '告诉我1+1等于几') >= 0.9);
+  assert.ok(sim.coreMatch('你好，请问1+1等于几？谢谢', '1+1等于几吗') >= 0.9);
+});
+
+test('sharing only numbers but no words is NOT a duplicate', () => {
+  // 旧版用「数字序列相同 → 直接 100%」来抓改写，结果把所有含相同数字的
+  // 文档都拦了。用户明确要求只有 ≥90% 相似才拦截，因此这类只有数字相同的
+  // 句子必须放行。
+  assert.ok(sim.coreMatch('1+1？你知道答案吗？', '告诉我1+1等于几') < 0.9);
 });
 
 test('core match does not catch different numbers or unrelated topics', () => {
@@ -102,4 +109,24 @@ test('core match catches Arabic digits written as Chinese numerals', () => {
 test('different Chinese numerals are not treated as a duplicate', () => {
   assert.ok(sim.coreMatch('1+1等于几', '一加二等于几') < 0.9);
   assert.ok(sim.coreMatch('2026年', '二〇二五年') < 0.9);
+});
+
+test('sharing only a number must NOT be treated as a duplicate (over-blocking regression)', () => {
+  assert.ok(sim.coreMatch('合同编号A-1', '发票编号B-1') < 0.9, 'same digit, different documents');
+  assert.ok(sim.coreMatch('report 2026 page 1', 'invoice 2026 page 1') < 0.9, 'same year and page, different docs');
+  assert.ok(sim.coreMatch('第1章讲什么', '方案1怎么样') < 0.9, 'same digit, different question');
+  assert.ok(sim.coreMatch('2026年总结', '2026年计划') < 0.9);
+  const entries = [
+    { prompt: '合同编号A-1' },
+    { prompt: '2026年总结' }
+  ];
+  assert.equal(sim.findCoreMatch('发票编号B-1', entries, 0.9).entry, null);
+  assert.equal(sim.findCoreMatch('2026年计划', entries, 0.9).entry, null);
+});
+
+test('meaning-bearing words are kept so distinct questions stay distinct', () => {
+  // 之前 FILLER 删掉了「这个/那个/帮我/我/你/的」，两句被压成同一个「文件」而误拦。
+  assert.notEqual(sim.cleanNoise('帮我看看这个文件'), sim.cleanNoise('帮我看看那个文件'));
+  assert.ok(sim.similarity('帮我看看这个文件', '帮我看看那个文件') < 0.9);
+  assert.ok(sim.similarity('合同中甲方的责任', '合同中乙方的责任') < 0.9);
 });

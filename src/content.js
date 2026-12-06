@@ -354,6 +354,15 @@
       result.action = 'pass';
     }
 
+    // 点「继续」后，本轮真正发出去的是优化后的文本；把它也加入短暂豁免，
+    // 否则站点重试/双通道（fetch + XHR）会用优化文本再触发一次查重弹窗。
+    if (result.action === 'pass') {
+      allow(prompt);
+      if (result.body) {
+        try { allow(getPrompt(result.body)); } catch (e) { /* ignore */ }
+      }
+    }
+
     window.postMessage(result, '*');
 
     // Keep DeepSeek response caching working for newly sent prompts.
