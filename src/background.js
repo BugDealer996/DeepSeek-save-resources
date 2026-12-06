@@ -1,12 +1,11 @@
 /**
- * background.js — Manifest V3 Service Worker
- * 职责：本地缓存存储、统计、设置管理。所有数据仅存在 chrome.storage.local。
+ * background.js — AI Save Resources local state.
+ * Everything stays in chrome.storage.local. No API calls, no remote storage.
  */
 
 'use strict';
 
-// MV3 service worker 中通过 importScripts 载入纯本地相似度模块
-try { importScripts('similarity.js'); } catch (e) { /* 老版本兼容 */ }
+try { importScripts('similarity.js'); } catch (e) { /* older runtime */ }
 
 const DEFAULT_SETTINGS = {
   enabled: true,
@@ -21,41 +20,76 @@ const DEFAULT_STATS = {
   cacheHits: 0,
   tokensSaved: 0,
   compressions: 0,
-  tokensCompressed: 0
+  tokensCompressed: 0,
+  blocks: 0,
+  fileBlocks: 0
 };
 
 const MAX_CACHE_ENTRIES = 500;
+const MAX_HISTORY_ENTRIES = 100;
+const DUPLICATE_THRESHOLD = 0.9;
 
 function storageGet(keys) {
   return new Promise(resolve => chrome.storage.local.get(keys, resolve));
 }
-
 function storageSet(obj) {
   return new Promise(resolve => chrome.storage.local.set(obj, resolve));
 }
-
 async function getSettings() {
   const { dsr_settings } = await storageGet('dsr_settings');
   return { ...DEFAULT_SETTINGS, ...(dsr_settings || {}) };
 }
-
 async function getStats() {
   const { dsr_stats } = await storageGet('dsr_stats');
   return { ...DEFAULT_STATS, ...(dsr_stats || {}) };
 }
-
 async function getCache() {
   const { dsr_cache } = await storageGet('dsr_cache');
   return dsr_cache || {};
 }
+async function getHistory() {
+  const { dsr_history } = await storageGet('dsr_history');
+  return Array.isArray(dsr_history) ? dsr_history : [];
+}
 
-/** 缓存超出上限时，按创建时间淘汰最旧的条目 */
 async function trimCache(cache) {
   const entries = Object.entries(cache);
   if (entries.length <= MAX_CACHE_ENTRIES) return cache;
   entries.sort((a, b) => (a[1].createdAt || 0) - (b[1].createdAt || 0));
-  const keep = entries.slice(entries.length - MAX_CACHE_ENTRIES);
-  return Object.fromEntries(keep);
+  return Object.fromEntries(entries.slice(entries.length - MAX_CACHE_ENTRIES));
+}
+
+function scopeOf(entry, msgScope) {
+  if (entry && entry.scope) return entry.scope;
+  // Legacy DeepSeek cache from older versions: only valid on DeepSeek default chat.
+  if (msgScope && /^deepseek\|/.test(msgScope)) return msgScope;
+  return '';
+}
+
+async function addHistory(rec) {
+  const history = await getHistory();
+  const sim = self.DSR_SIMILARITY || null;
+  const fingerprint = sim && sim.signature
+    ? sim.signature(String(rec.text || ''), 1600)
+    : { text: String(rec.text || '').toLowerCase().slice(0, 1600), len: String(rec.text || '').length };
+  const text = String(rec.text || '');
+  history.push({
+    at: Date.now(),
+    scope: rec.scope || '',
+    siteId: rec.siteId || 'unknown',
+    siteName: rec.siteName || 'AI',
+    conversationId: rec.conversationId || 'default',
+    kind: rec.kind || 'prompt',
+    decision: rec.decision || 'continue',
+    score: Math.round((rec.score || 0) * 100) / 100,
+    fileName: rec.fileName || '',
+    preview: text.length > 80 ? text.slice(0, 80) + '…' : text,
+    fingerprint,
+    tokens: rec.tokens || 0
+  });
+  const trimmed = history.slice(-MAX_HISTORY_ENTRIES);
+  await storageSet({ dsr_history: trimmed });
+  return trimmed;
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -63,24 +97,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     try {
       switch (msg.type) {
         case 'GET_STATE': {
-          const [settings, stats, cache, debug] = await Promise.all([
-            getSettings(), getStats(), getCache(), storageGet('dsr_debug')
+          const [settings, stats, cache, history, debug] = await Promise.all([
+            getSettings(), getStats(), getCache(), getHistory(), storageGet('dsr_debug')
           ]);
           sendResponse({
             ok: true,
             settings,
             stats,
             cacheCount: Object.keys(cache).length,
+            history: history.slice(-12).reverse(),
             debug: debug.dsr_debug || null
           });
           break;
         }
+        case 'GET_HISTORY': {
+          sendResponse({ ok: true, history: (await getHistory()).slice(-12).reverse() });
+          break;
+        }
         case 'PING_TAB': {
-          // 检查当前标签页是否已注入插件（content script 能回复说明已注入）
           let injected = false;
           try {
             const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-            if (tabs && tabs[0] && tabs[0].url && tabs[0].url.indexOf('chat.deepseek.com') >= 0) {
+            if (tabs && tabs[0] && tabs[0].url) {
               injected = await new Promise(function (resolve) {
                 try {
                   chrome.tabs.sendMessage(tabs[0].id, { type: 'PING' }, function (resp) {
@@ -94,7 +132,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         }
         case 'OPEN_POPUP': {
-          try { await chrome.action.openPopup(); } catch (e) { /* 部分版本不支持 */ }
+          try { await chrome.action.openPopup(); } catch (e) { /* unsupported */ }
           sendResponse({ ok: true });
           break;
         }
@@ -107,24 +145,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         case 'CACHE_LOOKUP': {
           const cache = await getCache();
           const entry = cache[msg.hash] || null;
-          sendResponse({ ok: true, hit: !!entry, entry });
+          const hit = !!(entry && scopeOf(entry, msg.scope) === msg.scope);
+          sendResponse({ ok: true, hit, entry: hit ? entry : null });
           break;
         }
-        case 'CACHE_FIND_SIMILAR': {
-          // 纯本地相似度：把缓存条目按 prompt 匹配，返回最相似的一条
-          const cache = await getCache();
-          const entries = Object.entries(cache).map(([hash, e]) => ({ hash: hash, ...e }));
-          let best = null, bestScore = 0, bestHash = '';
-          if (msg.prompt && entries.length) {
-            try {
-              const sim = self.DSR_SIMILARITY || null;
-              if (sim) {
-                const r = sim.findSimilar(msg.prompt, entries, 0.32);
-                best = r.entry; bestScore = r.score; bestHash = (r.entry && r.entry.hash) || '';
-              }
-            } catch (e) { /* ignore */ }
+        case 'FIND_DUPLICATE': {
+          const history = await getHistory();
+          const scoped = history.filter(function (h) { return h.scope === msg.scope; });
+          const text = String(msg.text || '');
+          const sim = self.DSR_SIMILARITY || null;
+          let best = null, score = 0;
+          if (sim && text) {
+            const r = sim.findSimilar(sim.normalize(text), scoped, DUPLICATE_THRESHOLD);
+            best = r.entry; score = r.score;
           }
-          sendResponse({ ok: true, entry: best, hash: bestHash, score: bestScore });
+          sendResponse({ ok: true, hit: !!best, entry: best, score });
           break;
         }
         case 'CACHE_SAVE': {
@@ -136,6 +171,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             reasoning: msg.reasoning || '',
             model: msg.model || '',
             tokens: msg.tokens || 0,
+            scope: msg.scope || '',
             createdAt: existing ? existing.createdAt : Date.now(),
             updatedAt: Date.now(),
             hits: existing ? existing.hits : 0
@@ -145,8 +181,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         }
         case 'CACHE_CLEAR': {
-          await storageSet({ dsr_cache: {}, dsr_stats: DEFAULT_STATS });
+          await storageSet({ dsr_cache: {}, dsr_stats: DEFAULT_STATS, dsr_history: [] });
           sendResponse({ ok: true });
+          break;
+        }
+        case 'CLEAR_HISTORY': {
+          await storageSet({ dsr_history: [] });
+          sendResponse({ ok: true });
+          break;
+        }
+        case 'RECORD_DECISION': {
+          const stats = await getStats();
+          stats.blocks += 1;
+          if (msg.kind === 'file') stats.fileBlocks += 1;
+          await storageSet({ dsr_stats: stats });
+          const history = await addHistory(msg);
+          sendResponse({ ok: true, stats, history: history.slice(-12).reverse() });
           break;
         }
         case 'RECORD_HIT': {
@@ -170,7 +220,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         }
         case 'RECORD_DEBUG': {
-          // 保留最近一次被拦截请求的摘要，供弹窗自检（不含完整回答）
           const prompt = String(msg.prompt || '');
           await storageSet({
             dsr_debug: {
@@ -200,5 +249,5 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: false, error: String(err && err.message || err) });
     }
   })();
-  return true; // 保持通道开放，异步 sendResponse
+  return true;
 });

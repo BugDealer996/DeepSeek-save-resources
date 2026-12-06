@@ -1,22 +1,31 @@
 {
   "manifest_version": 3,
-  "name": "DeepSeek Save Resources",
-  "version": "1.0.0",
-  "description": "Local response cache + on-device context compression for chat.deepseek.com. Zero API calls, zero cost.",
+  "name": "AI Save Resources",
+  "version": "1.1.0",
+  "description": "Local duplicate-question intercept for any AI chat, with lightweight history and optional DeepSeek response cache. Zero API calls.",
   "permissions": ["storage", "tabs"],
-  "host_permissions": ["https://chat.deepseek.com/*"],
+  "host_permissions": ["https://*/*", "http://*/*"],
   "background": {
     "service_worker": "src/background.js"
   },
   "content_scripts": [
     {
-      "matches": ["https://chat.deepseek.com/*"],
-      "js": ["src/i18n.js", "src/summarizer.js", "src/similarity.js", "src/content.js"],
+      "matches": ["https://*/*", "http://*/*"],
+      "js": [
+        "src/i18n.js",
+        "src/summarizer.js",
+        "src/similarity.js",
+        "src/sites.js",
+        "vendor/pako.min.js",
+        "vendor/pdf.min.js",
+        "src/fileParser.js",
+        "src/content.js"
+      ],
       "css": ["src/styles.css"],
       "run_at": "document_idle"
     },
     {
-      "matches": ["https://chat.deepseek.com/*"],
+      "matches": ["https://*/*", "http://*/*"],
       "js": ["src/inject.js"],
       "run_at": "document_start",
       "world": "MAIN"
@@ -34,5 +43,11 @@
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
-  }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["vendor/pdf.worker.min.js"],
+      "matches": ["https://*/*", "http://*/*"]
+    }
+  ]
 }

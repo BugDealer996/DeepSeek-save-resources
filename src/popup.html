@@ -1,40 +1,49 @@
-<!DOCTYPE html>
-<html lang="zh">
+<!doctype html>
+<html lang="zh-CN">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>DeepSeek Save Resources</title>
-  <link rel="stylesheet" href="popup.css">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI Save Resources</title>
+  <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
-  <div class="dsr-popup">
-    <div class="dsr-hero">
-      <div class="dsr-logo">
-        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
-        </svg>
-      </div>
-      <div class="dsr-hero-text">
-        <h1 data-i18n="extTitle">DeepSeek 节省资源</h1>
-        <p data-i18n="autoOnHint">装上就自动工作，你不用做任何设置</p>
-      </div>
+ <main class="panel">
+  <header class="head">
+    <span class="mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+    </span>
+    <div class="head-text">
+      <strong data-i18n="extTitle">AI Save Resources</strong>
+      <small data-i18n="autoOnHint">装上就自动工作，你不用做任何设置</small>
     </div>
+  </header>
 
-    <div class="dsr-saved">
-      <div class="dsr-saved-num" id="dsr-saved-num">0</div>
-      <div class="dsr-saved-label" data-i18n="savedLabel">次重复提问已帮你省下</div>
-    </div>
+  <section class="metric-card">
+    <strong id="dsr-saved-num">0</strong>
+    <span data-i18n="savedLabel">次重复内容已帮你省下</span>
+  </section>
 
-    <div class="dsr-status-line">
-      <span class="dsr-dot"></span>
-      <span id="dsr-status-text" data-i18n="workingHint">正常聊天就行，遇到问过的问题我会提醒你</span>
-    </div>
+  <button id="dsr-status" class="status-row" type="button">
+    <span class="dot"></span>
+    <span id="dsr-status-text" data-i18n="workingHint">正常聊天就行，同一个 AI 同一对话里问过的内容我会先问你</span>
+  </button>
 
-    <div class="dsr-footer">
-      <button id="dsr-clear" class="dsr-link" data-i18n="clearCache">清空记录</button>
-      <button id="dsr-site" class="dsr-link" data-i18n="openSite">了解它</button>
-    </div>
+  <div id="historySection" class="history-section" hidden>
+    <div class="section-title"><span data-i18n="historyTitle">最近拦截</span><span data-i18n="historyHint">时间 · AI · 对话</span></div>
+    <div id="historyList" class="history-list"></div>
   </div>
+
+  <div class="actions">
+    <button id="dsr-clear" class="bubble-btn" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg>
+      <span data-i18n="clearAll">清空缓存与记录</span>
+    </button>
+    <button id="dsr-site" class="bubble-btn" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>
+      <span data-i18n="btnWebsite">查看介绍网页</span>
+    </button>
+  </div>
+ </main>
 
   <script src="i18n.js"></script>
   <script src="popup.js"></script>

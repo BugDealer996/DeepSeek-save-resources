@@ -1,201 +1,115 @@
-/* DeepSeek Save Resources — 极简确认弹窗样式 */
-
-#dsr-cache-modal {
-  position: fixed;
-  inset: 0;
-  z-index: 2147483647;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(20, 28, 48, 0.42);
-  backdrop-filter: blur(7px);
-  -webkit-backdrop-filter: blur(7px);
-  opacity: 0;
-  transition: opacity 0.2s ease;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-}
-#dsr-cache-modal.dsr-in { opacity: 1; }
-
-#dsr-cache-modal .dsr-card {
-  width: min(400px, calc(100vw - 40px));
-  background: #fff;
-  border-radius: 20px;
-  padding: 32px 30px 26px;
-  box-shadow: 0 28px 80px rgba(29, 47, 92, 0.24), 0 2px 8px rgba(29, 47, 92, 0.08);
-  transform: translateY(16px) scale(0.96);
-  transition: transform 0.26s cubic-bezier(0.16, 1, 0.3, 1);
-  box-sizing: border-box;
-  text-align: center;
-}
-#dsr-cache-modal.dsr-in .dsr-card { transform: translateY(0) scale(1); }
-
-#dsr-cache-modal .dsr-icon {
-  position: relative;
-  width: 60px;
-  height: 60px;
-  border-radius: 18px;
-  background: linear-gradient(140deg, #4d6bfe 0%, #6d8bff 100%);
-  color: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0 auto 18px;
-  box-shadow: 0 10px 24px rgba(77, 107, 254, 0.35);
-  animation: dsr-pulse 2.4s ease-in-out infinite;
-}
-@keyframes dsr-pulse {
-  0%, 100% { transform: translateY(0); box-shadow: 0 10px 24px rgba(77, 107, 254, 0.35); }
-  50% { transform: translateY(-3px); box-shadow: 0 14px 30px rgba(77, 107, 254, 0.5); }
+/* In-page UI for AI Save Resources. Unlike the popup, this CAN be real glass:
+   it sits on top of the AI page and blurs the actual page pixels behind it. */
+:root {
+  --dsr-brand: #4363f5; --dsr-brand: light-dark(#4363f5, #7b95ff);
+  --dsr-ink: #0f1115; --dsr-ink: light-dark(#0f1115, #f3f5fb);
+  --dsr-muted: #6b7280; --dsr-muted: light-dark(#6b7280, #aab3c6);
+  --dsr-glass: rgba(255, 255, 255, .74); --dsr-glass: light-dark(rgba(255, 255, 255, .74), rgba(22, 25, 34, .80));
+  --dsr-edge: rgba(255, 255, 255, .92); --dsr-edge: light-dark(rgba(255, 255, 255, .92), rgba(255, 255, 255, .16));
+  --dsr-shadow: 0 24px 70px rgba(20, 30, 70, .22); --dsr-shadow: light-dark(0 24px 70px rgba(20, 30, 70, .22), 0 26px 76px rgba(0, 0, 0, .55));
 }
 
-/* 能量环：一个向外扩散的圈，暗示「帮你拦了一下」 */
-#dsr-cache-modal .dsr-icon::after {
-  content: '';
-  position: absolute;
-  inset: -6px;
-  border-radius: 24px;
-  border: 2px solid rgba(77, 107, 254, 0.5);
-  animation: dsr-ring 2.4s ease-out infinite;
-  pointer-events: none;
-}
-@keyframes dsr-ring {
-  0% { transform: scale(0.9); opacity: 0.7; }
-  100% { transform: scale(1.35); opacity: 0; }
-}
-/* 点头像时开心地跳一下 */
-#dsr-cache-modal .dsr-icon.dsr-joy { animation: dsr-joy 0.52s cubic-bezier(0.16, 1, 0.3, 1); }
-@keyframes dsr-joy {
-  0% { transform: translateY(0) scale(1) rotate(0); }
-  35% { transform: translateY(-10px) scale(1.18) rotate(-12deg); }
-  62% { transform: translateY(2px) scale(0.96) rotate(6deg); }
-  100% { transform: translateY(0) scale(1) rotate(0); }
-}
-
-#dsr-cache-modal .dsr-title {
-  margin: 0 0 8px;
-  font-size: 21px;
-  font-weight: 700;
-  color: #1a1a2e;
-  line-height: 1.35;
-}
-#dsr-cache-modal .dsr-desc {
-  margin: 0 0 18px;
-  font-size: 13.5px;
-  line-height: 1.6;
-  color: #6b7280;
-}
-
-#dsr-cache-modal .dsr-preview {
-  background: #f7f8fc;
-  border: 1px solid #e8ebf5;
-  border-radius: 12px;
-  padding: 14px 16px;
-  margin-bottom: 22px;
-  text-align: left;
-}
-#dsr-cache-modal .dsr-preview-text {
-  font-size: 13px;
-  line-height: 1.65;
-  color: #4b5563;
-  max-height: 104px;
-  overflow: hidden;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-#dsr-cache-modal .dsr-actions { display: flex; gap: 10px; }
-#dsr-cache-modal .dsr-btn {
-  flex: 1;
-  border: none;
-  border-radius: 12px;
-  padding: 13px 10px;
-  font-size: 15px;
-  font-weight: 700;
-  cursor: pointer;
-  font-family: inherit;
-  transition: transform 0.12s ease, box-shadow 0.18s ease, background 0.18s ease;
-}
-#dsr-cache-modal .dsr-btn:active { transform: scale(0.97); }
-#dsr-cache-modal .dsr-btn-primary {
-  background: linear-gradient(135deg, #4d6bfe, #5f7bff);
-  color: #fff;
-  box-shadow: 0 6px 16px rgba(77, 107, 254, 0.28);
-}
-#dsr-cache-modal .dsr-btn-primary:hover { box-shadow: 0 8px 22px rgba(77, 107, 254, 0.42); }
-#dsr-cache-modal .dsr-btn-ghost {
-  background: #fff;
-  color: #4b5563;
-  border: 1px solid #dfe3ee;
-}
-#dsr-cache-modal .dsr-btn-ghost:hover { background: #f7f8fc; }
-
-/* 点了「不问了」→ 按钮更亮一点并加光环庆祝，保持 DeepSeek 蓝色系 */
-#dsr-cache-modal .dsr-btn-primary.dsr-saved-btn {
-  background: linear-gradient(135deg, #3a56e8, #6d8bff);
-  box-shadow: 0 10px 28px rgba(77, 107, 254, 0.5), 0 0 0 4px rgba(77, 107, 254, 0.14);
-  transform: scale(1.04);
-}
-#dsr-cache-modal .dsr-preview { animation: dsr-fade-up 0.4s 0.06s cubic-bezier(0.16, 1, 0.3, 1) both; }
-#dsr-cache-modal .dsr-actions { animation: dsr-fade-up 0.4s 0.14s cubic-bezier(0.16, 1, 0.3, 1) both; }
-@keyframes dsr-fade-up {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-/* 首次提示 */
-.dsr-toast {
-  position: fixed;
-  right: 24px;
-  bottom: 24px;
-  z-index: 2147483646;
-  background: #fff;
-  color: #374151;
-  border: 1px solid #e8ebf5;
-  border-left: 3px solid #4d6bfe;
-  border-radius: 10px;
-  padding: 11px 16px;
-  font-size: 13px;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  box-shadow: 0 10px 30px rgba(29, 47, 92, 0.14);
-  opacity: 0;
-  transform: translateY(12px);
-  pointer-events: none;
-  transition: opacity 0.22s ease, transform 0.22s ease;
-}
-.dsr-toast.dsr-toast-in { opacity: 1; transform: translateY(0); }
-
-/* 极简状态标：只有闪电 + 数字 */
 .dsr-badge-fixed {
-  position: fixed;
-  left: 16px;
-  bottom: 16px;
-  z-index: 2147483645;
-  background: rgba(255, 255, 255, 0.92);
-  color: #4d6bfe;
-  border: 1px solid #dde4ff;
+  position: fixed; right: 18px; bottom: 18px; z-index: 2147483000;
+  min-width: 34px; height: 30px; padding: 0 9px;
+  display: flex; align-items: center; justify-content: center;
   border-radius: 999px;
-  padding: 6px 11px;
-  font-size: 11px;
-  font-weight: 700;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  box-shadow: 0 4px 16px rgba(29, 47, 92, 0.1);
+  background: var(--dsr-glass);
+  border: 1px solid var(--dsr-edge);
+  box-shadow: var(--dsr-shadow);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  backdrop-filter: blur(18px) saturate(180%);
+  color: var(--dsr-brand); font: 700 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   pointer-events: none;
-  opacity: 0.7;
-  transition: opacity 0.25s ease, transform 0.25s ease, box-shadow 0.25s ease;
+  animation: dsr-badge-breathe 3.4s ease-in-out infinite;
 }
-.dsr-badge-fixed.dsr-badge-live {
-  opacity: 1;
-  transform: translateY(-3px) scale(1.08);
-  box-shadow: 0 8px 24px rgba(77, 107, 254, 0.3);
+.dsr-badge-live { animation: dsr-badge-pop .7s cubic-bezier(.16, 1, .3, 1); }
+@keyframes dsr-badge-breathe {
+  0%, 100% { transform: scale(1); box-shadow: var(--dsr-shadow); }
+  50% { transform: scale(1.06); box-shadow: 0 28px 76px rgba(67, 99, 245, .24); }
 }
+@keyframes dsr-badge-pop { 0% { transform: scale(1); } 40% { transform: scale(1.18); } 100% { transform: scale(1); } }
 
-@media (prefers-color-scheme: dark) {
-  #dsr-cache-modal .dsr-card { background: #1e2130; }
-  #dsr-cache-modal .dsr-title { color: #e8eaf2; }
-  #dsr-cache-modal .dsr-desc { color: #a8afbf; }
-  #dsr-cache-modal .dsr-preview { background: #252938; border-color: #34394b; }
-  #dsr-cache-modal .dsr-preview-text { color: #d1d5e0; }
-  #dsr-cache-modal .dsr-btn-ghost { background: #252938; color: #d1d5e0; border-color: #3b4154; }
-  .dsr-toast { background: #1e2130; color: #e8eaf2; border-color: #34394b; border-left-color: #4d6bfe; }
-  .dsr-badge-fixed { background: rgba(30, 33, 48, 0.94); color: #8ea3ff; border-color: #3b4366; }
+.dsr-overlay {
+  position: fixed; inset: 0; z-index: 2147483647;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+  background: rgba(15, 17, 21, .18);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  opacity: 0; transition: opacity .16s ease;
+}
+.dsr-overlay.dsr-in { opacity: 1; }
+
+.dsr-card {
+  width: min(400px, 100%);
+  padding: 26px 26px 22px;
+  border-radius: 22px;
+  background: var(--dsr-glass);
+  border: 1px solid var(--dsr-edge);
+  box-shadow: var(--dsr-shadow), inset 0 1px 0 rgba(255, 255, 255, .5);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  color: var(--dsr-ink);
+  transform: translateY(10px) scale(.97);
+  transition: transform .22s cubic-bezier(.16, 1, .3, 1);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+.dsr-overlay.dsr-in .dsr-card { transform: none; }
+
+.dsr-icon {
+  width: 52px; height: 52px; margin: 0 auto 16px;
+  display: grid; place-items: center; border-radius: 16px;
+  background: linear-gradient(145deg, var(--dsr-brand), #5b76f7);
+  color: #fff;
+  box-shadow: 0 10px 24px rgba(67, 99, 245, .32), inset 0 1px 0 rgba(255, 255, 255, .45);
+  animation: dsr-card-breathe 3.2s ease-in-out infinite;
+}
+@keyframes dsr-card-breathe {
+  0%, 100% { transform: scale(1) rotate(0); }
+  50% { transform: scale(1.06) rotate(-5deg); }
+}
+.dsr-icon.dsr-joy { animation: dsr-joy .48s cubic-bezier(.16, 1, .3, 1); }
+@keyframes dsr-joy { 0% { transform: scale(1); } 45% { transform: scale(1.18) rotate(8deg); } 100% { transform: scale(1); } }
+
+.dsr-title { margin: 0 0 8px; text-align: center; font-size: 17px; font-weight: 750; letter-spacing: -.01em; }
+.dsr-desc { margin: 0 0 16px; text-align: center; color: var(--dsr-muted); font-size: 12px; line-height: 1.7; }
+.dsr-preview {
+  margin: 0 0 18px; padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, .38); background: light-dark(rgba(255, 255, 255, .38), rgba(255, 255, 255, .07));
+  border: 1px solid var(--dsr-edge);
+  color: var(--dsr-ink); font-size: 11.5px; line-height: 1.65;
+  max-height: 96px; overflow: hidden; word-break: break-word;
+}
+.dsr-actions { display: flex; gap: 10px; }
+.dsr-btn {
+  flex: 1; padding: 11px 14px; border-radius: 999px;
+  font: 650 12px/1.2 inherit; cursor: pointer;
+  transition: transform .18s ease, filter .18s ease;
+}
+.dsr-btn:hover { transform: translateY(-1px); filter: brightness(.98); }
+.dsr-btn-primary {
+  border: 1px solid var(--dsr-brand); background: var(--dsr-brand); color: #fff;
+  box-shadow: 0 8px 20px rgba(67, 99, 245, .26);
+}
+.dsr-btn-ghost {
+  border: 1px solid var(--dsr-edge); background: rgba(255, 255, 255, .5); background: light-dark(rgba(255, 255, 255, .5), rgba(255, 255, 255, .08));
+  color: var(--dsr-ink);
+}
+.dsr-saved-btn { background: #16a265; border-color: #16a265; }
+
+.dsr-toast {
+  position: fixed; right: 18px; bottom: 60px; z-index: 2147483000;
+  padding: 10px 16px; border-radius: 999px;
+  background: var(--dsr-glass); border: 1px solid var(--dsr-edge);
+  box-shadow: var(--dsr-shadow); color: var(--dsr-ink);
+  font: 600 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  opacity: 0; transform: translateY(8px); transition: opacity .25s, transform .25s;
+}
+.dsr-toast-in { opacity: 1; transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .dsr-badge-fixed, .dsr-icon { animation: none; }
+  .dsr-overlay, .dsr-card, .dsr-btn, .dsr-toast { transition: none; }
 }

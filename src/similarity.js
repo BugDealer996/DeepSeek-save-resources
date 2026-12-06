@@ -56,22 +56,31 @@
     return Math.max(jaccard, containment * 0.9) * lengthPenalty;
   }
 
-  /** 在缓存列表中找与 prompt 最相似的条目，返回 {entry, score} */
+  /** Compact fingerprint: enough to compare ≥90% similarity without storing full text. */
+  function signature(text, maxChars) {
+    var normalized = normalize(text);
+    var limit = maxChars || 1600;
+    return { text: normalized.slice(0, limit), len: normalized.length };
+  }
+
+  /** 在记录列表中找与当前文本最相似的条目，返回 {entry, score} */
   function findSimilar(prompt, entries, threshold) {
-    // 默认阈值 0.32：实测相似问法 0.37~0.79，无关问题 <0.12
-    threshold = threshold || 0.32;
+    // 用户要求：相似度 ≥90% 才拦截。
+    threshold = threshold || 0.9;
     var best = null, bestScore = 0;
     if (!prompt || !Array.isArray(entries)) return { entry: null, score: 0 };
     for (var i = 0; i < entries.length; i++) {
       var e = entries[i];
-      if (!e || !e.prompt) continue;
-      var score = similarity(prompt, e.prompt);
+      if (!e) continue;
+      var candidate = e.fingerprint && e.fingerprint.text ? e.fingerprint.text : e.prompt;
+      if (!candidate) continue;
+      var score = similarity(prompt, candidate);
       if (score > bestScore) { bestScore = score; best = e; }
     }
     return bestScore >= threshold ? { entry: best, score: bestScore } : { entry: null, score: bestScore };
   }
 
-  var api = { similarity: similarity, findSimilar: findSimilar, normalize: normalize };
+  var api = { similarity: similarity, findSimilar: findSimilar, normalize: normalize, signature: signature };
   root.DSR_SIMILARITY = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

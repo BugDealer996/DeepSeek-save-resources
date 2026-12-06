@@ -1,6 +1,7 @@
 /**
- * content.js — 在 DeepSeek 页面 ISOLATED world 运行
- * 极简逻辑：拦截到提问 → 精确/相似命中历史回答 → 弹窗让用户选"直接用"或"还是问"。
+ * content.js — runs on any AI chat page in the isolated world.
+ * Local-only: detects identical / ≥90% similar text or uploaded files inside
+ * the SAME AI + SAME conversation, and asks before the message is sent.
  */
 (function () {
   'use strict';
@@ -8,46 +9,29 @@
   const T = (window.DSR_I18N && window.DSR_I18N.t) || function (k) { return k; };
   const S = window.DSR_SUMMARIZER;
   const SIM = window.DSR_SIMILARITY;
+  const SITES = window.DSR_SITES;
+  const PARSER = window.AITidyFileParser;
   const LANG = (window.DSR_I18N && window.DSR_I18N.lang) || 'en';
-  const ZH = LANG === 'zh';
 
   let settings = {
     enabled: true, cacheEnabled: true, compressEnabled: true,
     keepRecent: 2, compressRatio: 0.25
   };
   let seenCount = 0;
-  let firstSeen = false;
-  let modalOpen = false; // 同一时刻只弹一个窗
+  let modalOpen = false;
+  const allowed = new Map();
 
-  // ---------- 页面状态标（极简：只有一个小圆点+数字） ----------
-  function renderBadge() {
-    let badge = document.getElementById('dsr-badge');
-    if (!badge) {
-      badge = document.createElement('div');
-      badge.id = 'dsr-badge';
-      badge.className = 'dsr-badge-fixed';
-      badge.title = ZH ? '节省资源插件正在工作' : 'Save Resources is active';
-      (document.body || document.documentElement).appendChild(badge);
-    }
-    badge.textContent = seenCount > 0 ? '⚡' + seenCount : '⚡';
+  function ctx() {
+    const url = location.href;
+    const site = (SITES && SITES.match(url)) || { id: 'unknown', name: 'AI' };
+    return {
+      url,
+      scope: (SITES && SITES.scope(url)) || site.id + '|default',
+      siteId: site.id,
+      siteName: site.name,
+      conversationId: (SITES && SITES.conversationId(url)) || 'default'
+    };
   }
-
-  function flashBadge() {
-    renderBadge();
-    const badge = document.getElementById('dsr-badge');
-    badge.classList.add('dsr-badge-live');
-    clearTimeout(badge._timer);
-    badge._timer = setTimeout(function () { badge.classList.remove('dsr-badge-live'); }, 1200);
-  }
-
-  chrome.runtime.sendMessage({ type: 'GET_STATE' }, function (resp) {
-    if (resp && resp.ok && resp.settings) settings = resp.settings;
-  });
-  chrome.storage.onChanged.addListener(function (changes, area) {
-    if (area === 'local' && changes.dsr_settings && changes.dsr_settings.newValue) {
-      settings = Object.assign({}, settings, changes.dsr_settings.newValue);
-    }
-  });
 
   function sendToBg(msg) {
     return new Promise(function (resolve) {
@@ -60,30 +44,58 @@
   async function sha256(text) {
     const data = new TextEncoder().encode(text || '');
     const digest = await crypto.subtle.digest('SHA-256', data);
-    return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+    return Array.from(new Uint8Array(digest)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+  }
+
+  function renderBadge() {
+    let badge = document.getElementById('dsr-badge');
+    if (!badge) {
+      badge = document.createElement('div');
+      badge.id = 'dsr-badge';
+      badge.className = 'dsr-badge-fixed';
+      badge.title = LANG === 'zh' ? 'AI Save Resources 正在工作' : 'AI Save Resources is active';
+      (document.body || document.documentElement).appendChild(badge);
+    }
+    badge.textContent = seenCount > 0 ? '⚡' + seenCount : '⚡';
+  }
+
+  function flashBadge() {
+    renderBadge();
+    const badge = document.getElementById('dsr-badge');
+    if (!badge) return;
+    badge.classList.add('dsr-badge-live');
+    clearTimeout(badge._timer);
+    badge._timer = setTimeout(function () { badge.classList.remove('dsr-badge-live'); }, 1200);
   }
 
   function getPrompt(body) {
     if (!body || typeof body !== 'object') return '';
-    if (typeof body.prompt === 'string') return body.prompt;
+    const keys = ['prompt', 'message', 'input', 'question', 'query', 'text', 'content'];
+    for (const key of keys) {
+      if (typeof body[key] === 'string' && body[key].trim()) return body[key];
+    }
     if (Array.isArray(body.messages)) {
       for (let i = body.messages.length - 1; i >= 0; i--) {
-        if (body.messages[i] && body.messages[i].role === 'user') {
-          const c = body.messages[i].content;
-          return typeof c === 'string' ? c : JSON.stringify(c);
+        const m = body.messages[i];
+        if (m && m.role === 'user') {
+          const c = m.content;
+          if (typeof c === 'string') return c;
+          if (Array.isArray(c)) {
+            return c.map(function (part) {
+              if (typeof part === 'string') return part;
+              return (part && (part.text || part.content)) || '';
+            }).join(' ');
+          }
         }
       }
     }
     return '';
   }
 
-  /**
-   * 极简确认弹窗：两个大白话按钮。
-   * 返回 true=用上次的回答（不问），false=照常问。
-   */
-  function askUseCache(entry, isSimilar) {
+  /** Returns the user's decision: 'continue' | 'cancel' | 'cache'. */
+  function askDuplicate(info) {
     return new Promise(function (resolve) {
-      if (modalOpen) { resolve(false); return; }
+      if (modalOpen) { resolve('continue'); return; }
       modalOpen = true;
 
       const overlay = document.createElement('div');
@@ -91,25 +103,47 @@
       overlay.className = 'dsr-overlay';
       overlay.innerHTML =
         '<div class="dsr-card" role="dialog" aria-modal="true">' +
-          '<div class="dsr-icon">' +
-            '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
-              '<path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>' +
-            '</svg>' +
-          '</div>' +
-          '<h2 class="dsr-title">' + (isSimilar ? T('hitTitleSimilar') : T('hitTitle')) + '</h2>' +
-          '<p class="dsr-desc">' + T('hitDesc') + '</p>' +
-          '<div class="dsr-preview">' +
-            '<div class="dsr-preview-text"></div>' +
-          '</div>' +
-          '<div class="dsr-actions">' +
-            '<button class="dsr-btn dsr-btn-primary">' + T('btnUseCache') + '</button>' +
-            '<button class="dsr-btn dsr-btn-ghost">' + T('btnResend') + '</button>' +
-          '</div>' +
+          '<div class="dsr-icon"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+            '<path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></div>' +
+          '<h2 class="dsr-title"></h2>' +
+          '<p class="dsr-desc"></p>' +
+          '<div class="dsr-preview"><div class="dsr-preview-text"></div></div>' +
+          '<div class="dsr-actions"></div>' +
         '</div>';
 
-      const answer = (entry && (entry.response || entry.content)) || '';
-      overlay.querySelector('.dsr-preview-text').textContent =
-        answer.length > 180 ? answer.slice(0, 180) + '…' : answer;
+      const title = info.kind === 'file' ? T('hitTitleFile') : (info.exact ? T('hitTitle') : T('hitTitleSimilar'));
+      overlay.querySelector('.dsr-title').textContent = title;
+
+      const desc = info.exact
+        ? T('hitDescExact')
+        : T('hitDescSimilar').replace('{score}', Math.round((info.score || 0) * 100) + '%');
+      overlay.querySelector('.dsr-desc').textContent = desc;
+
+      const preview = info.preview || '';
+      overlay.querySelector('.dsr-preview-text').textContent = preview.length > 180 ? preview.slice(0, 180) + '…' : preview;
+
+      const actions = overlay.querySelector('.dsr-actions');
+      const primary = document.createElement('button');
+      primary.className = 'dsr-btn dsr-btn-primary';
+      if (info.canUseCache) {
+        primary.textContent = T('btnUseCache');
+        primary.addEventListener('click', function () {
+          primary.classList.add('dsr-saved-btn');
+          primary.textContent = '✓ ' + T('savedToast');
+          const icon = overlay.querySelector('.dsr-icon');
+          if (icon) icon.classList.add('dsr-joy');
+          setTimeout(function () { close('cache'); }, 480);
+        });
+      } else {
+        primary.textContent = T('btnContinue');
+        primary.addEventListener('click', function () { close('continue'); });
+      }
+      const ghost = document.createElement('button');
+      ghost.className = 'dsr-btn dsr-btn-ghost';
+      ghost.textContent = info.canUseCache ? T('btnResend') : T('btnCancel');
+      ghost.addEventListener('click', function () { close('cancel'); });
+      actions.appendChild(primary);
+      actions.appendChild(ghost);
 
       let settled = false;
       function close(value) {
@@ -122,28 +156,64 @@
         }, 160);
         resolve(value);
       }
-
-      var primaryBtn = overlay.querySelector('.dsr-btn-primary');
-      var saving = false;
-      primaryBtn.addEventListener('click', function () {
-        if (settled || saving) return;
-        saving = true;
-        // 小惊喜：按钮变绿说「已省下」，图标开心地跳一下，再关闭
-        primaryBtn.classList.add('dsr-saved-btn');
-        primaryBtn.textContent = '✓ ' + (ZH ? '已省下！' : 'Saved!');
-        var icon = overlay.querySelector('.dsr-icon');
-        if (icon) icon.classList.add('dsr-joy');
-        setTimeout(function () { close(true); }, 520);
-      });
-      overlay.querySelector('.dsr-btn-ghost').addEventListener('click', function () { close(false); });
-      overlay.addEventListener('click', function (e) { if (e.target === overlay) close(false); });
-
+      overlay.addEventListener('click', function (e) { if (e.target === overlay) close('cancel'); });
       (document.body || document.documentElement).appendChild(overlay);
       requestAnimationFrame(function () { overlay.classList.add('dsr-in'); });
     });
   }
 
-  /** 处理来自 inject.js 的决策请求 */
+  function rememberDecision(msg) {
+    seenCount += 1;
+    flashBadge();
+    sendToBg(Object.assign({ type: 'RECORD_DECISION' }, msg));
+  }
+
+  function allowKey(text) {
+    if (!text) return '';
+    if (SIM && SIM.signature) {
+      const sig = SIM.signature(text, 1600);
+      return sig.len + ':' + sig.text;
+    }
+    return text.length + ':' + text.slice(0, 1600);
+  }
+
+  function isAllowed(text) {
+    const key = allowKey(text);
+    if (!key) return false;
+    const at = allowed.get(key);
+    return !!at && Date.now() - at < 5 * 60 * 1000;
+  }
+
+  function allow(text) {
+    const key = allowKey(text);
+    if (key) allowed.set(key, Date.now());
+  }
+
+  async function handleDuplicate(text, info) {
+    const base = ctx();
+    const meta = Object.assign({}, base, {
+      text: text,
+      kind: info.kind || 'prompt',
+      fileName: info.fileName || '',
+      score: info.score || 0,
+      exact: !!info.exact,
+      canUseCache: !!info.canUseCache && base.siteId === 'deepseek',
+      preview: info.preview || (info.entry && info.entry.preview) || text.slice(0, 120),
+      hit: info.entry
+    });
+    window.postMessage({ __dsr: true, type: 'DSR_MODAL_OPEN', id: info.id }, '*');
+    const decision = await askDuplicate(meta);
+    rememberDecision({
+      scope: base.scope, siteId: base.siteId, siteName: base.siteName,
+      conversationId: base.conversationId, kind: meta.kind, decision: decision,
+      score: meta.score, fileName: meta.fileName, text: text,
+      tokens: info.tokens || 0
+    });
+    if (decision !== 'cancel') allow(text);
+    return decision;
+  }
+
+  /** Handle a network request decision requested by inject.js. */
   async function handleIntercept(data) {
     const result = { __dsr: true, type: 'DSR_FETCH_RESULT', id: data.id, action: 'pass' };
 
@@ -154,65 +224,110 @@
 
     const body = data.body || {};
     const prompt = getPrompt(body);
-    if (!prompt) {
+    if (!prompt || (SITES && !SITES.looksLikeChat())) {
       window.postMessage(result, '*');
       return;
     }
 
+    const base = ctx();
     let hash = '';
     try { hash = await sha256(prompt); } catch (e) { /* ignore */ }
     if (hash) result.hash = hash;
 
-    if (settings.cacheEnabled && hash) {
-      // ① 精确匹配
-      const lookup = await sendToBg({ type: 'CACHE_LOOKUP', hash: hash });
-      let hit = lookup.ok && lookup.hit && lookup.entry ? lookup.entry : null;
-      let isSimilar = false;
-
-      // ② 相似匹配：类似问题也弹窗确认
-      if (!hit && SIM) {
-        const similar = await sendToBg({ type: 'CACHE_FIND_SIMILAR', prompt: prompt });
-        if (similar.ok && similar.entry) {
-          hit = similar.entry;
-          isSimilar = true;
-          // 用相似条目的 hash 记录命中，便于统计
-          result.hash = similar.hash || hash;
-        }
-      }
-
-      if (hit) {
-        // 弹窗出现前先通知 inject.js 延长等待：
-        // 在用户明确选择之前，消息绝对不会被发出去。
-        window.postMessage({ __dsr: true, type: 'DSR_MODAL_OPEN', id: data.id }, '*');
-        const useCache = await askUseCache(hit, isSimilar);
-        if (useCache) {
-          result.action = 'cache';
-          result.entry = hit;
-          // ① 先把决策发出去（关键：不能 await 后台统计，否则后台卡住会导致超时放行）
-          window.postMessage(result, '*');
-          // ② 统计异步进行，即使失败也不影响拦截结果
-          sendToBg({ type: 'RECORD_HIT', hash: result.hash });
-          return;
-        }
-      }
+    if (isAllowed(prompt)) {
+      window.postMessage(result, '*');
+      return;
     }
 
-    // ③ 上下文压缩（仅 OpenAI 风格 messages 请求；网页端由服务端管理上下文，不改写）
-    if (settings.compressEnabled && S && Array.isArray(body.messages)) {
-      try {
-        const comp = S.compressMessages(body.messages, {
-          keepRecent: settings.keepRecent,
-          ratio: settings.compressRatio
-        });
-        if (comp.changed) {
-          result.body = Object.assign({}, body, { messages: comp.messages });
-          await sendToBg({ type: 'RECORD_COMPRESSION', savedTokens: comp.savedTokens });
-        }
-      } catch (e) { /* 压缩失败不影响发送 */ }
+    let exactHit = null;
+    if (settings.cacheEnabled && hash) {
+      const lookup = await sendToBg({ type: 'CACHE_LOOKUP', hash: hash, scope: base.scope });
+      if (lookup.ok && lookup.hit && lookup.entry) exactHit = lookup.entry;
+    }
+
+    const duplicate = await sendToBg({ type: 'FIND_DUPLICATE', scope: base.scope, text: prompt });
+    const similarHit = duplicate.ok && duplicate.hit ? duplicate.entry : null;
+    const score = duplicate.score || 0;
+
+    if (!exactHit && !similarHit) {
+      window.postMessage(result, '*');
+      return;
+    }
+
+    const entry = exactHit || similarHit;
+    const decision = await handleDuplicate(prompt, {
+      id: data.id,
+      kind: 'prompt',
+      entry: entry,
+      score: exactHit ? 1 : score,
+      exact: !!exactHit,
+      canUseCache: !!exactHit,
+      preview: entry.preview || (entry.prompt || '').slice(0, 120),
+      tokens: entry.tokens || 0
+    });
+
+    if (decision === 'cancel') {
+      result.action = 'cancel';
+    } else if (decision === 'cache' && exactHit) {
+      result.action = 'cache';
+      result.entry = exactHit;
+      sendToBg({ type: 'RECORD_HIT', hash: result.hash });
+    } else {
+      result.action = 'pass';
     }
 
     window.postMessage(result, '*');
+
+    // Keep DeepSeek response caching working for newly sent prompts.
+    if (result.action === 'pass' && base.siteId === 'deepseek') result._cachePrompt = prompt;
   }
+
+  /** Uploaded file: compare extracted text in the same AI + conversation. */
+  async function handleFiles(input) {
+    if (!settings.enabled || !SITES || !SITES.looksLikeChat()) return;
+    const files = input.files;
+    if (!files || !files.length || !PARSER) return;
+    for (let i = 0; i < files.length; i += 1) {
+      const file = files[i];
+      if (!PARSER.isSupported(file.name)) continue;
+      if (modalOpen) return;
+      let parsed;
+      try {
+        parsed = await PARSER.parseFile(file, {
+          workerSrc: chrome.runtime.getURL('vendor/pdf.worker.min.js')
+        });
+      } catch (e) { continue; }
+      const text = (parsed && parsed.text) || '';
+      if (!text.trim()) continue;
+      if (isAllowed(text)) continue;
+      const base = ctx();
+      const dup = await sendToBg({ type: 'FIND_DUPLICATE', scope: base.scope, text: text });
+      if (!dup.ok || !dup.hit) continue;
+
+      const decision = await handleDuplicate(text, {
+        id: null,
+        kind: 'file',
+        entry: dup.entry,
+        score: dup.score,
+        exact: false,
+        canUseCache: false,
+        fileName: file.name,
+        preview: dup.entry.preview || file.name
+      });
+      if (decision === 'cancel') {
+        try { input.value = ''; } catch (e) { /* ignore */ }
+      }
+    }
+  }
+
+  chrome.runtime.sendMessage({ type: 'GET_STATE' }, function (resp) {
+    if (resp && resp.ok && resp.settings) settings = resp.settings;
+  });
+  chrome.storage.onChanged.addListener(function (changes, area) {
+    if (area === 'local' && changes.dsr_settings && changes.dsr_settings.newValue) {
+      settings = Object.assign({}, settings, changes.dsr_settings.newValue);
+    }
+  });
 
   window.addEventListener('message', function (event) {
     if (event.source !== window || !event.data || event.data.__dsr !== true) return;
@@ -227,18 +342,6 @@
       seenCount += 1;
       flashBadge();
       sendToBg({ type: 'RECORD_REQUEST' });
-      if (!firstSeen) {
-        firstSeen = true;
-        // 首次：一句大白话，之后不再打扰
-        setTimeout(function () {
-          const toast = document.createElement('div');
-          toast.id = 'dsr-toast';
-          toast.className = 'dsr-toast dsr-toast-in';
-          toast.textContent = ZH ? '已在帮你省额度 ✓' : 'Saving quota for you ✓';
-          (document.body || document.documentElement).appendChild(toast);
-          setTimeout(function () { toast.classList.remove('dsr-toast-in'); }, 2600);
-        }, 600);
-      }
     } else if (event.data.type === 'DSR_CACHE_RESPONSE') {
       const d = event.data;
       const tokens = S ? S.estimateTokens((d.response && d.response.content) || '') : 0;
@@ -249,10 +352,16 @@
         response: (d.response && d.response.content) || '',
         reasoning: (d.response && d.response.reasoning) || '',
         model: d.model || '',
-        tokens: tokens
+        tokens: tokens,
+        scope: ctx().scope
       });
     }
   });
+
+  document.addEventListener('change', function (e) {
+    const input = e.target;
+    if (input && input.tagName === 'INPUT' && input.type === 'file') handleFiles(input);
+  }, true);
 
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (msg && msg.type === 'PING') sendResponse({ ok: true });

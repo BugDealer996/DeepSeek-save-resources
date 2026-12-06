@@ -1,9 +1,8 @@
 /**
- * inject.js — MAIN world hook：同时拦截 fetch 与 XMLHttpRequest。
- * 兼容 DeepSeek 网页端真实协议：
- *   请求体：{ prompt, chat_session_id, parent_message_id, model_type, ... }
- *   响应流：JSON Patch SSE（{p, o, v}），THINK / RESPONSE fragment。
- * 不调用任何 chrome.* API，通过 postMessage 与 content script 通信。
+ * inject.js — MAIN world hook for fetch / XMLHttpRequest.
+ * Works on any AI chat page: detects chat-like request bodies, asks the
+ * content script for a local duplicate decision, and holds the request until
+ * the user chooses. No chrome.* APIs here.
  */
 (function () {
   'use strict';
@@ -41,7 +40,8 @@
   // ---------- 请求识别 ----------
 
   function isChatUrl(url) {
-    return /\/api\/v0\/chat\/(completion|regenerate|edit_message)(\?|$)/i.test(String(url || ''));
+    var u = String(url || '');
+    return /\/api\//i.test(u) || /\/chat\b|\/completions?\b|\/ask\b|\/generate\b|\/message\b/i.test(u);
   }
 
   function parseBody(value) {
@@ -49,22 +49,35 @@
     try { return JSON.parse(value); } catch (e) { return null; }
   }
 
-  /**
-   * DeepSeek 网页端真实请求体：{ prompt: string, chat_session_id, ... }
-   * 同时兼容 OpenAI 风格 { messages: [...] }（第三方页面/未来改版）
-   */
+  function parseFormData(value) {
+    if (typeof FormData === 'undefined' || !(value instanceof FormData)) return null;
+    var out = {};
+    try {
+      value.forEach(function (v, k) {
+        if (typeof v === 'string') out[k] = v;
+      });
+    } catch (e) { /* ignore */ }
+    return out;
+  }
+
+  var PROMPT_KEYS = ['prompt', 'message', 'input', 'question', 'query', 'text', 'content'];
+
   function isChatBody(body) {
     if (!body || typeof body !== 'object') return false;
-    if (typeof body.prompt === 'string' && body.prompt.trim()) return true;
+    for (var i = 0; i < PROMPT_KEYS.length; i++) {
+      if (typeof body[PROMPT_KEYS[i]] === 'string' && body[PROMPT_KEYS[i]].trim()) return true;
+    }
     return Array.isArray(body.messages) && body.messages.length > 0;
   }
 
   function lastPrompt(body) {
     if (!body || typeof body !== 'object') return '';
-    if (typeof body.prompt === 'string') return body.prompt;
+    for (var i = 0; i < PROMPT_KEYS.length; i++) {
+      if (typeof body[PROMPT_KEYS[i]] === 'string' && body[PROMPT_KEYS[i]].trim()) return body[PROMPT_KEYS[i]];
+    }
     if (Array.isArray(body.messages)) {
-      for (var i = body.messages.length - 1; i >= 0; i--) {
-        var m = body.messages[i];
+      for (var j = body.messages.length - 1; j >= 0; j--) {
+        var m = body.messages[j];
         if (m && m.role === 'user') {
           return typeof m.content === 'string' ? m.content : JSON.stringify(m.content);
         }
@@ -313,6 +326,8 @@
     var rawBody = init && init.body;
     if (typeof rawBody === 'string') {
       body = parseBody(rawBody);
+    } else if (typeof FormData !== 'undefined' && rawBody instanceof FormData) {
+      body = parseFormData(rawBody);
     } else if (rawBody == null && typeof Request !== 'undefined' && input instanceof Request) {
       try { body = parseBody(await input.clone().text()); } catch (e) { /* ignore */ }
     }
@@ -327,8 +342,13 @@
     catch (err) { decision = { action: 'pass' }; }
     notifySeen(body, url, decision);
 
-    // 用户选择「不问了」：绝不允许降级为真实请求。
-    // 即使伪造响应出错，也返回一个安全空响应，绝不调用 origFetch。
+    // User cancelled: never send the real request.
+    if (decision.action === 'cancel') {
+      try { return new Response('', { status: 200, headers: { 'X-DSR-Cancel': '1' } }); }
+      catch (e) { return { ok: true, status: 200, body: '' }; }
+    }
+
+    // DeepSeek cache replay. Other sites never receive a cache action.
     if (decision.action === 'cache' && decision.entry) {
       try {
         return cachedResponse(decision.entry, body);
@@ -368,11 +388,7 @@
     var url = self.__dsrUrl || '';
 
     if (!isChatUrl(url)) return origXhrSend.apply(this, arguments);
-    if (typeof data !== 'string') {
-      notifyRaw(url, 'xhr');
-      return origXhrSend.apply(this, arguments);
-    }
-    var body = parseBody(data);
+    var body = typeof data === 'string' ? parseBody(data) : parseFormData(data);
     if (!isChatBody(body)) {
       notifyRaw(url, 'xhr');
       return origXhrSend.apply(this, arguments);
@@ -390,8 +406,14 @@
       decided = decision;
       notifySeen(body, url, decision);
 
-      // 用户选择「不问了」：绝不调用 sendOriginal，消息不会被发出去。
-      // 即使伪造响应出错，也绝不降级为真实发送。
+      // Cancelled: never call sendOriginal.
+      if (decision.action === 'cancel') {
+        try { fakeXhrResponse(self, null, body, url); }
+        catch (e) { /* still never send */ }
+        return;
+      }
+
+      // DeepSeek cache replay.
       if (decision.action === 'cache' && decision.entry) {
         try { fakeXhrResponse(self, decision.entry, body, url); }
         catch (e) { /* 伪造失败也不发送真实请求 */ }

@@ -1,512 +1,137 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="description" content="DeepSeek Save Resources — 纯本地响应缓存与上下文压缩插件，零 API 调用，零成本，零延迟。">
-<link rel="icon" type="image/svg+xml" href="favicon.svg">
-<title>DeepSeek Save Resources — 让每次提问都更省</title>
-<style>
-:root{
-  --blue:#4d6bfe;--blue-deep:#3a56e8;--blue-soft:#eef2ff;--blue-glow:rgba(77,107,254,.16);
-  --ink:#141628;--gray:#6b7280;--gray-lt:#9aa3b8;--line:#e8ebf5;
-  --bg:#fafbff;--bg-soft:rgba(255,255,255,.5);--glass:rgba(255,255,255,.68);--green:#10b981;--green-soft:#e8faf2;
-  --r:18px;--shadow:0 18px 50px rgba(45,70,150,.10);--shadow-sm:0 6px 20px rgba(45,70,150,.07);
-  --mx:50%;--my:50%;
-}
-*{box-sizing:border-box;margin:0;padding:0}
-html{scroll-behavior:smooth}
-body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--bg);line-height:1.6;-webkit-font-smoothing:antialiased;overflow-x:hidden}
-a{color:inherit;text-decoration:none}
-.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
-
-/* 滚动进度 */
-#progress{position:fixed;top:0;left:0;height:3px;background:linear-gradient(90deg,var(--blue),#8fa4ff);width:0;z-index:100;transition:width .08s linear}
-
-/* 鼠标光晕 */
-#cursor-glow{position:fixed;width:520px;height:520px;border-radius:50%;pointer-events:none;z-index:0;
-  background:radial-gradient(circle,rgba(77,107,254,.07),transparent 65%);
-  transform:translate(-50%,-50%);left:var(--mx);top:var(--my);transition:opacity .3s}
-
-/* 导航 */
-nav{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.8);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:0}
-nav .wrap{display:flex;align-items:center;justify-content:space-between;height:66px}
-.brand{display:flex;align-items:center;gap:10px;font-weight:750;font-size:15px;letter-spacing:-.01em}
-.brand-logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(140deg,var(--blue),#7f97ff);display:flex;align-items:center;justify-content:center;box-shadow:0 5px 14px rgba(77,107,254,.3);animation:logoSpin 8s ease-in-out infinite}
-.brand-logo svg{width:19px;height:19px;color:#fff}
-@keyframes logoSpin{0%,100%{transform:rotate(0)}50%{transform:rotate(-8deg)}}
-.nav-links{display:flex;gap:26px;align-items:center}
-.nav-links a{color:var(--gray);font-size:13px;transition:color .2s}
-.nav-links a:hover{color:var(--blue)}
-.btn-nav{background:var(--blue)!important;color:#fff!important;padding:9px 17px;border-radius:10px;font-weight:650;box-shadow:0 5px 14px rgba(77,107,254,.26);display:inline-flex;align-items:center;gap:6px}
-.btn-nav:hover{background:var(--blue-deep)!important;transform:translateY(-1px)}
-@media(max-width:760px){.nav-links a:not(.btn-nav){display:none}}
-
-/* HERO */
-.hero{position:relative;overflow:hidden;padding:96px 0 88px;background:transparent}
-.hero::before{content:'';position:absolute;inset:0;background:radial-gradient(900px 480px at 78% 0%,rgba(77,107,254,.05),transparent 62%);pointer-events:none}
-.hero .wrap{position:relative;display:grid;grid-template-columns:1.05fr .95fr;gap:60px;align-items:center}
-@media(max-width:900px){.hero .wrap{grid-template-columns:1fr;gap:44px}.hero{padding:62px 0 52px}}
-
-.pill{display:inline-flex;align-items:center;gap:8px;background:var(--blue-soft);color:var(--blue);font-size:12px;font-weight:700;padding:7px 15px;border-radius:999px;margin-bottom:24px}
-.pill .dot{width:6px;height:6px;border-radius:50%;background:var(--blue);animation:blink 2s infinite}
-@keyframes blink{0%,100%{opacity:1;box-shadow:0 0 0 0 var(--blue-glow)}50%{opacity:.4;box-shadow:0 0 0 6px transparent}}
-h1{font-size:clamp(38px,5.2vw,58px);line-height:1.14;letter-spacing:-.03em;font-weight:820;margin-bottom:22px;min-height:2.28em}
-h1 .grad{background:linear-gradient(100deg,var(--blue),#8399ff);-webkit-background-clip:text;background-clip:text;color:transparent}
-.type-cursor{display:inline-block;width:3px;height:.92em;background:var(--blue);margin-left:3px;vertical-align:-.08em;animation:cur .8s step-end infinite;border-radius:2px}
-@keyframes cur{50%{opacity:0}}
-.hero-desc{font-size:16.5px;color:var(--gray);max-width:530px;line-height:1.85;margin-bottom:30px}
-.hero-buttons{display:flex;gap:12px;flex-wrap:wrap}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:14px 24px;border-radius:12px;font-size:14px;font-weight:680;border:none;cursor:pointer;font-family:inherit;transition:transform .15s,box-shadow .2s,background .2s}
-.btn:active{transform:scale(.97)}
-.btn-primary{background:linear-gradient(135deg,var(--blue),#6d87ff);color:#fff;box-shadow:0 10px 26px rgba(77,107,254,.3)}
-.btn-primary:hover{box-shadow:0 14px 34px rgba(77,107,254,.45);transform:translateY(-2px)}
-.btn-ghost{background:#fff;color:#374151;border:1px solid var(--line)}
-.btn-ghost:hover{background:var(--bg-soft);border-color:#d5dbea}
-.btn svg{width:17px;height:17px}
-.hero-note{margin-top:22px;font-size:12px;color:var(--gray-lt);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.hero-note svg{width:15px;height:15px;color:var(--green)}
-.hero-refresh{color:#f59e0b!important}
-
-/* 浮动演示 - 对话模拟 */
-.hero-visual{position:relative;min-height:370px;display:flex;align-items:center;justify-content:center}
-.orb{position:absolute;border-radius:50%;filter:blur(1px);animation:floatOrb 9s ease-in-out infinite;pointer-events:none}
-.orb.a{width:70px;height:70px;background:linear-gradient(135deg,rgba(77,107,254,.2),rgba(129,151,255,.05));top:6%;right:6%}
-.orb.b{width:44px;height:44px;background:linear-gradient(135deg,rgba(16,185,129,.16),transparent);bottom:10%;left:2%;animation-delay:-3s}
-@keyframes floatOrb{0%,100%{transform:translate(0,0)}50%{transform:translate(12px,-18px)}}
-.chat-card{width:100%;max-width:430px;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.9);border-radius:20px;box-shadow:var(--shadow);overflow:hidden;position:relative;animation:float 7s ease-in-out infinite}
-@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-9px)}}
-.chat-top{display:flex;align-items:center;gap:9px;padding:14px 18px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.4)}
-.chat-dots{display:flex;gap:5px}.chat-dots i{width:8px;height:8px;border-radius:50%;background:#dfe3ee}
-.chat-title{font-size:12px;font-weight:700;margin-left:4px}.chat-model{font-size:10px;color:var(--gray-lt);margin-left:auto;background:var(--blue-soft);color:var(--blue);padding:3px 9px;border-radius:999px;font-weight:600}
-.chat-body{padding:20px 18px;min-height:230px}
-.msg{display:flex;gap:10px;margin-bottom:16px;animation:msgIn .4s cubic-bezier(.16,1,.3,1)}
-@keyframes msgIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-.msg.user{justify-content:flex-end}
-.msg .av{width:28px;height:28px;flex:0 0 28px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff}
-.msg.user .av{background:#c9d2e6}.msg.ai .av{background:linear-gradient(140deg,var(--blue),#7f97ff)}
-.bubble{max-width:82%;padding:11px 14px;border-radius:13px;font-size:12.5px;line-height:1.6}
-.msg.user .bubble{background:var(--blue-soft);color:#2b3a6b;border-bottom-right-radius:4px}
-.msg.ai .bubble{background:#f6f7fb;border:1px solid var(--line);border-bottom-left-radius:4px}
-.msg .bubble .tag{display:inline-flex;align-items:center;gap:4px;font-size:9.5px;font-weight:750;color:#fff;background:var(--green);padding:2px 7px;border-radius:999px;margin-bottom:6px}
-.msg .bubble .tag.cache{background:var(--blue)}
-.typing{display:inline-flex;gap:4px;padding:4px 0}
-.typing i{width:5px;height:5px;border-radius:50%;background:var(--blue);animation:td 1.2s infinite}
-.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
-@keyframes td{0%,60%,100%{transform:translateY(0);opacity:.4}30%{transform:translateY(-5px);opacity:1}}
-.chat-foot{padding:10px 18px;border-top:1px solid var(--line);font-size:10.5px;color:var(--gray-lt);display:flex;align-items:center;gap:8px}
-.chat-foot .save{color:var(--green);font-weight:700;margin-left:auto;opacity:0;transition:opacity .3s}
-.chat-foot .save.show{opacity:1}
-
-/* 统计条 */
-.stats-strip{border:0;background:transparent}
-.stats-strip .wrap{display:grid;grid-template-columns:repeat(3,1fr);padding:34px 24px;gap:20px}
-@media(max-width:600px){.stats-strip .wrap{grid-template-columns:1fr;gap:22px;text-align:center}}
-.strip-item{text-align:center}
-.strip-num{font-size:34px;font-weight:820;color:var(--blue);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.strip-num small{font-size:18px;color:var(--gray-lt)}
-.strip-label{font-size:12.5px;color:var(--gray);margin-top:2px}
-
-/* 通用 section */
-section{padding:92px 0}
-section.soft{background:transparent}
-.sec-head{text-align:center;margin-bottom:52px}
-.kicker{color:var(--blue);font-size:11.5px;font-weight:820;letter-spacing:.14em;text-transform:uppercase;margin-bottom:13px;display:inline-flex;align-items:center;gap:8px}
-.kicker::before,.kicker::after{content:'';width:18px;height:1px;background:var(--blue);opacity:.5}
-.sec-head h2{font-size:clamp(27px,3.6vw,39px);letter-spacing:-.025em;margin-bottom:13px;font-weight:800}
-.sec-head p{color:var(--gray);font-size:15px;max-width:620px;margin:0 auto}
-
-/* 特性卡片 */
-.features{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
-@media(max-width:960px){.features{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:540px){.features{grid-template-columns:1fr}}
-.feature{background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.85);border-radius:17px;padding:27px 23px;transition:transform .3s cubic-bezier(.16,1,.3,1),box-shadow .3s,border-color .3s;position:relative;overflow:hidden}
-.feature::after{content:'';position:absolute;inset:0;background:radial-gradient(400px circle at var(--fx,50%) var(--fy,50%),rgba(77,107,254,.06),transparent 45%);opacity:0;transition:opacity .3s;pointer-events:none}
-.feature:hover{transform:translateY(-7px);box-shadow:var(--shadow);border-color:rgba(77,107,254,.3)}
-.feature:hover::after{opacity:1}
-.f-icon{width:46px;height:46px;border-radius:13px;background:var(--blue-soft);color:var(--blue);display:flex;align-items:center;justify-content:center;margin-bottom:19px;transition:transform .35s cubic-bezier(.16,1,.3,1)}
-.feature:hover .f-icon{transform:scale(1.1) rotate(-6deg)}
-.f-icon svg{width:23px;height:23px}
-.feature h3{font-size:16px;margin-bottom:10px;font-weight:720}
-.feature p{font-size:13px;color:var(--gray);line-height:1.78}
-
-/* 演示区 */
-.demo-grid{display:grid;grid-template-columns:1fr 1fr;gap:22px}
-@media(max-width:900px){.demo-grid{grid-template-columns:1fr}}
-.demo{background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.85);border-radius:20px;padding:28px;box-shadow:var(--shadow-sm);position:relative;overflow:hidden}
-.demo::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,var(--blue),#93a6ff);transform:scaleX(0);transition:transform .5s}
-.demo:hover::before{transform:scaleX(1)}
-.demo h3{font-size:17px;margin-bottom:7px;display:flex;align-items:center;gap:10px;font-weight:730}
-.demo h3 .num{width:27px;height:27px;border-radius:8px;background:var(--blue-soft);color:var(--blue);font-size:12.5px;display:flex;align-items:center;justify-content:center;font-weight:820}
-.demo>p{font-size:12.5px;color:var(--gray-lt);margin-bottom:18px}
-textarea{width:100%;min-height:92px;resize:vertical;border:1px solid var(--line);border-radius:12px;padding:13px 15px;font-family:inherit;font-size:13px;color:var(--ink);background:#fcfdff;outline:none;transition:border-color .2s,box-shadow .2s}
-textarea:focus{border-color:var(--blue);box-shadow:0 0 0 4px rgba(77,107,254,.09)}
-.demo-actions{display:flex;gap:9px;margin-top:12px;flex-wrap:wrap;align-items:center}
-.demo-actions .btn{padding:10px 16px;font-size:12.5px}
-.hint{font-size:11px;color:var(--gray-lt);margin-left:auto}
-
-/* 缓存演示结果 */
-.cache-stage{margin-top:16px;border:1px solid var(--line);border-radius:13px;background:#fbfcff;padding:16px;display:none;min-height:120px}
-.cache-stage.show{display:block;animation:pop .35s cubic-bezier(.16,1,.3,1)}
-@keyframes pop{from{opacity:0;transform:scale(.97) translateY(6px)}to{opacity:1;transform:none}}
-.stage-row{display:flex;align-items:center;gap:10px;font-size:12.5px;padding:7px 0;opacity:0;transform:translateX(-8px);animation:slideIn .35s forwards}
-@keyframes slideIn{to{opacity:1;transform:none}}
-.stage-row .ic{width:22px;height:22px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:11px;flex:0 0 22px}
-.stage-row .ic.blue{background:var(--blue-soft);color:var(--blue)}
-.stage-row .ic.green{background:var(--green-soft);color:var(--green)}
-.stage-row .stage-tag{margin-left:auto;font-weight:750;font-size:11px}
-.stage-row .stage-tag.cost{color:#e8795a}.stage-row .stage-tag.free{color:var(--green)}
-.stage-row .stage-tag.net{color:var(--blue)}
-.hash-chip{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:var(--blue);background:var(--blue-soft);padding:2px 7px;border-radius:5px}
-.cache-bar{height:7px;background:#eef1f8;border-radius:99px;overflow:hidden;margin-top:12px}
-.cache-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--blue),#7f97ff);border-radius:99px;transition:width 1s cubic-bezier(.16,1,.3,1)}
-.cache-summary{margin-top:12px;font-size:12px;color:var(--gray);text-align:center;opacity:0;transition:opacity .4s}
-.cache-summary.show{opacity:1}
-.cache-summary b{color:var(--blue);font-size:15px}
-
-/* 压缩演示 */
-.sentences{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:16px}
-.sent{font-size:11.5px;padding:6px 10px;border-radius:8px;background:#f1f3f9;color:var(--gray);border:1px solid transparent;transition:all .4s cubic-bezier(.16,1,.3,1);cursor:default}
-.sent.keep{background:var(--blue-soft);color:var(--blue-deep);border-color:rgba(77,107,254,.28);transform:translateY(-2px);box-shadow:0 4px 10px rgba(77,107,254,.12)}
-.sent.drop{opacity:.32;text-decoration:line-through}
-.ratio-wrap{display:flex;align-items:baseline;gap:14px;margin:14px 0 10px}
-.ratio-big{font-size:42px;font-weight:830;color:var(--blue);letter-spacing:-.03em;line-height:1;font-variant-numeric:tabular-nums}
-.ratio-meta{font-size:12px;color:var(--gray);line-height:1.6}
-.ratio-meta b{color:var(--ink)}
-.mini-bars{display:flex;align-items:center;gap:10px;margin-top:8px}
-.mini-bars .mb{flex:1;height:9px;background:#eef1f8;border-radius:99px;overflow:hidden}
-.mini-bars .mb i{display:block;height:100%;background:var(--blue);border-radius:99px;width:100%;transition:width .9s cubic-bezier(.16,1,.3,1)}
-.mini-bars .mb.after i{background:var(--green)}
-.mini-bars .arrow{color:var(--gray-lt);font-size:15px}
-
-/* 安装步骤 */
-.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;counter-reset:step}
-@media(max-width:780px){.steps{grid-template-columns:1fr}}
-.step{position:relative;padding:32px 25px 27px;background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.85);border-radius:17px;transition:box-shadow .25s,transform .25s}
-.step:hover{box-shadow:var(--shadow);transform:translateY(-4px)}
-.step::before{counter-increment:step;content:'0' counter(step);position:absolute;top:16px;right:20px;font-size:36px;font-weight:830;color:rgba(77,107,254,.09)}
-.step h3{font-size:16px;margin-bottom:11px}
-.step p{font-size:13px;color:var(--gray);line-height:1.78}
-.code{display:inline-flex;align-items:center;gap:8px;background:var(--blue-soft);color:var(--blue-deep);padding:8px 11px;border-radius:8px;font-size:12px;margin-top:11px;font-family:ui-monospace,Menlo,monospace;cursor:pointer;border:1px solid transparent;transition:all .2s;max-width:100%}
-.code:hover{border-color:rgba(77,107,254,.3);background:#e6ebff}
-.code svg{width:14px;height:14px;flex:0 0 14px}
-.code.copied{background:var(--green-soft);color:var(--green);border-color:rgba(16,185,129,.3)}
-
-/* FAQ */
-.faq{max-width:780px;margin:0 auto}
-details{background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.85);border-radius:13px;margin-bottom:10px;overflow:hidden;transition:border-color .2s,box-shadow .2s}
-details[open]{border-color:rgba(77,107,254,.32);box-shadow:var(--shadow-sm)}
-summary{padding:18px 21px;cursor:pointer;font-size:14px;font-weight:640;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px}
-summary::-webkit-details-marker{display:none}
-summary::after{content:'+';color:var(--blue);font-size:19px;font-weight:400;transition:transform .25s}
-details[open] summary::after{transform:rotate(45deg)}
-details p{padding:0 21px 19px;font-size:13px;color:var(--gray);line-height:1.85}
-
-/* CTA */
-.cta{padding:88px 0;text-align:center;background:linear-gradient(135deg,#f2f5ff,#e9eeff);position:relative;overflow:hidden}
-.cta::before,.cta::after{content:'';position:absolute;border-radius:50%;filter:blur(50px);opacity:.45}
-.cta::before{width:300px;height:300px;background:rgba(77,107,254,.18);top:-100px;left:8%}
-.cta::after{width:260px;height:260px;background:rgba(129,151,255,.2);bottom:-110px;right:10%}
-.cta .wrap{position:relative}
-.cta h2{font-size:clamp(27px,3.6vw,38px);margin-bottom:12px;letter-spacing:-.025em}
-.cta p{color:var(--gray);font-size:15px;margin-bottom:28px}
-.dl-btn{background:linear-gradient(135deg,var(--blue),#6d87ff);color:#fff;padding:16px 30px;font-size:15px;border-radius:13px}
-.dl-btn:hover{box-shadow:0 16px 38px rgba(77,107,254,.48);transform:translateY(-3px)}
-.dl-note{font-size:11.5px;color:var(--gray-lt);margin-top:15px}
-
-footer{padding:34px 0;border:0;text-align:center}
-footer p{font-size:12px;color:var(--gray-lt)}
-footer a{color:var(--blue)}
-
-.reveal{opacity:1;transform:none;transition:opacity .65s ease,transform .65s cubic-bezier(.16,1,.3,1)}
-.js-ready .reveal{opacity:0;transform:translateY(20px)}
-.js-ready .reveal.in{opacity:1;transform:none}
-@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.reveal{opacity:1;transform:none}}
-</style>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="AI Save Resources：任意 AI 聊天页本地重复拦截，文本与文件 ≥90% 相似先确认，零 API 调用。" />
+  <title>AI Save Resources — 让重复提问不再消耗额度</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-<div id="progress"></div>
-<div id="cursor-glow"></div>
+  <div id="progress"></div>
+  <div id="cursor-glow"></div>
 
-<nav><div class="wrap">
-  <div class="brand"><span class="brand-logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></span><span>DeepSeek Save Resources</span></div>
-  <div class="nav-links">
-    <a href="#features" data-i18n="navFeat">功能</a>
-    <a href="#demo" data-i18n="navDemo">体验</a>
-    <a href="#install" data-i18n="navInstall">安装</a>
-    <a href="#faq" data-i18n="navFaq">问答</a>
-    <a class="btn-nav" href="DeepSeek-save-resources.zip" download="DeepSeek-save-resources.zip"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 21h14"/></svg><span data-i18n="navDl">下载插件</span></a>
-  </div>
-</div></nav>
-
-<header class="hero"><div class="wrap">
-  <div>
-    <div class="pill"><span class="dot"></span><span data-i18n="pill">100% 本地运行 · 零 API 调用</span></div>
-    <h1><span id="typed"></span><span class="type-cursor" id="cursor"></span></h1>
-    <p class="hero-desc" data-i18n="heroDesc">响应缓存与上下文压缩，全部在你的浏览器里完成。重复提问直接命中缓存，长对话自动压缩成摘要——不消耗额外额度，不上传任何数据。</p>
-    <div class="hero-buttons">
-      <a class="btn btn-primary" href="DeepSeek-save-resources.zip" download="DeepSeek-save-resources.zip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 21h14"/></svg><span data-i18n="heroDl">立即下载插件</span></a>
-      <a class="btn btn-ghost" href="https://github.com/BugDealer996/DeepSeek-save-resources" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.49v-1.9c-2.78.62-3.37-1.2-3.37-1.2-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.36 1.12 2.94.85.09-.66.35-1.12.64-1.38-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.8-4.57 5.05.36.32.68.94.68 1.9v2.82c0 .27.18.6.69.49A10.26 10.26 0 0 0 22 12.25C22 6.58 17.52 2 12 2z"/></svg><span data-i18n="heroGh">查看源码</span></a>
+  <nav><div class="wrap">
+    <a class="brand" href="#top">
+      <span class="brand-logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+      </span>
+      <span>AI Save Resources</span>
+    </a>
+    <div class="nav-links">
+      <a href="#features" data-i18n="navFeat">功能</a>
+      <a href="#demo" data-i18n="navDemo">体验</a>
+      <a href="#install" data-i18n="navInstall">安装</a>
+      <a href="#faq" data-i18n="navFaq">问答</a>
+      <a class="btn-nav" href="https://github.com/BugDealer996/ai-save-resources" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.49v-1.9c-2.78.62-3.37-1.2-3.37-1.2-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.36 1.12 2.94.85.09-.66.35-1.12.64-1.38-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.8-4.57 5.05.36.32.68.94.68 1.9v2.82c0 .27.18.6.69.49A10.26 10.26 0 0 0 22 12.25C22 6.58 17.52 2 12 2z"/></svg>
+        <span data-i18n="navGh">GitHub</span>
+      </a>
     </div>
-    <div class="hero-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg><span data-i18n="note">无需账号 · 无需密钥 · 隐私数据永不离开浏览器</span></div>
-    <div class="hero-note hero-refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span data-i18n="refreshTip">装好后如果页面没反应，按 F5 刷新一次即可（已打开的页面不会自动生效）</span></div>
-  </div>
+  </div></nav>
 
-  <div class="hero-visual">
-    <div class="orb a"></div><div class="orb b"></div>
-    <div class="chat-card">
-      <div class="chat-top"><div class="chat-dots"><i></i><i></i><i></i></div><span class="chat-title" data-i18n="chatTitle">DeepSeek 对话</span><span class="chat-model" id="chat-model">deepseek-chat</span></div>
-      <div class="chat-body" id="chat-body">
-        <div class="msg user"><div class="av">U</div><div class="bubble" id="cq1"></div></div>
-        <div class="msg ai"><div class="av">D</div><div class="bubble" id="ca1"></div></div>
+  <header class="hero" id="top"><div class="wrap">
+    <div>
+      <div class="pill"><span class="dot"></span><span data-i18n="pill">100% 本地运行 · 零 API 调用</span></div>
+      <h1 data-i18n-html="heroTitle">同一个问题，<br /><span class="grad">别再问第二遍。</span></h1>
+      <p class="hero-desc" data-i18n="heroDesc">在任意 AI 聊天页，同一个 AI 同一对话里重复发送文本或上传相似文件时，AI Save Resources 会先拦一下，问你要不要继续。全部判断都在浏览器本地完成。</p>
+      <div class="hero-buttons">
+        <a class="btn btn-primary" href="ai-save-resources.zip" download><span data-i18n="heroDownload">下载插件 ZIP</span> ↓</a>
+        <a class="btn btn-ghost" href="https://github.com/BugDealer996/ai-save-resources" target="_blank" rel="noopener" data-i18n="heroGh">查看源码</a>
       </div>
-      <div class="chat-foot"><span id="chat-status" data-i18n="chatReady">准备就绪</span><span class="save" id="chat-save">⚡ 0</span></div>
+      <div class="hero-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg><span data-i18n="heroNote">无需账号 · 无需密钥 · 不会跨 AI 混用记录</span></div>
     </div>
-  </div>
-</div></header>
 
-<div class="stats-strip"><div class="wrap">
-  <div class="strip-item"><div class="strip-num" data-to="0" id="st1">0</div><div class="strip-label" data-i18n="st1">缓存命中零网络请求</div></div>
-  <div class="strip-item"><div class="strip-num" data-to="0" id="st2">0</div><div class="strip-label" data-i18n="st2">Token 消耗本地压缩</div></div>
-  <div class="strip-item"><div class="strip-num" data-to="0" id="st3">0</div><div class="strip-label" data-i18n="st3">毫秒完成摘要计算</div></div>
-</div></div>
-
-<section id="features"><div class="wrap">
-  <div class="sec-head reveal"><div class="kicker" data-i18n="fk">WHY IT WORKS</div><h2 data-i18n="ft">四层设计，省得明明白白</h2><p data-i18n="fd">不依赖任何外部 API，所有优化都在浏览器本地完成。轻量、快速、可随时关闭。</p></div>
-  <div class="features">
-    <div class="feature reveal"><div class="f-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg></div><h3 data-i18n="f1t">精确响应缓存</h3><p data-i18n="f1d">SHA-256 哈希 prompt，命中缓存时弹窗询问：直接使用缓存，还是照常重新发送。零网络请求。</p></div>
-    <div class="feature reveal"><div class="f-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7"/></svg></div><h3 data-i18n="f2t">上下文摘要压缩</h3><p data-i18n="f2d">较早的轮次用 TextRank + TF-IDF + MMR 抽取式摘要替代原文，直接减少每次请求的 token 量。</p></div>
-    <div class="feature reveal"><div class="f-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div><h3 data-i18n="f3t">纯本地 · 零成本</h3><p data-i18n="f3d">不需要 API Key，不上传对话内容，不产生任何额外费用。数据只存在 chrome.storage.local。</p></div>
-    <div class="feature reveal"><div class="f-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 0 20M12 2a15.3 15.3 0 0 0 0 20"/></svg></div><h3 data-i18n="f4t">中英双语自动切换</h3><p data-i18n="f4d">网页与插件都在运行时检测系统语言：中文环境显示中文，英文环境显示英文，无需手动设置。</p></div>
-  </div>
-</div></section>
-
-<section id="demo" class="soft"><div class="wrap">
-  <div class="sec-head reveal"><div class="kicker" data-i18n="dk">TRY IT LIVE</div><h2 data-i18n="dt">亲手玩一玩</h2><p data-i18n="dd">下面的演示直接运行插件里的真实算法，数据与算法均不离开你的浏览器。</p></div>
-  <div class="demo-grid">
-    <div class="demo reveal">
-      <h3><span class="num">1</span><span data-i18n="d1t">缓存实验室：发两次看看</span></h3>
-      <p data-i18n="d1d">同一个问题发送两次，观察第二次如何命中缓存、跳过请求。</p>
-      <textarea id="cache-input" data-i18n-ph="cph"></textarea>
-      <div class="demo-actions"><button class="btn btn-primary" id="cache-send" data-i18n="send">发送请求</button><button class="btn btn-ghost" id="cache-reset" data-i18n="reset">重置</button><span class="hint" id="cache-hint"></span></div>
-      <div class="cache-stage" id="cache-stage">
-        <div class="stage-row" id="sr1"><span class="ic blue">1</span><span data-i18n="sr1">计算 SHA-256 哈希</span><span class="hash-chip" id="hashv"></span></div>
-        <div class="stage-row" id="sr2"><span class="ic blue">2</span><span data-i18n="sr2">查询本地缓存</span><span class="stage-tag" id="tag2"></span></div>
-        <div class="stage-row" id="sr3"><span class="ic green">3</span><span data-i18n="sr3">返回结果</span><span class="stage-tag" id="tag3"></span></div>
-        <div class="cache-bar"><i id="costbar"></i></div>
-        <div class="cache-summary" id="cache-summary"></div>
+    <div class="hero-visual">
+      <div class="orb a"></div><div class="orb b"></div>
+      <div class="chat-card">
+        <div class="chat-top"><div class="chat-dots"><i></i><i></i><i></i></div><span class="chat-title" data-i18n="cardTitle">重复拦截工作台</span><span class="chat-model" data-i18n="cardModel">LOCAL GUARD</span></div>
+        <div class="chat-body">
+          <div class="bubble user">
+            <div class="bubble-label" data-i18n="again">再次发送</div>
+            <pre id="heroPrompt">1+1 等于几？</pre>
+          </div>
+          <div class="filter-band">
+            <span class="filter-line"></span>
+            <span class="filter-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg><span data-i18n="scanning">本地相似度检测</span></span>
+            <span class="filter-line"></span>
+          </div>
+          <div class="modal-preview">
+            <div class="modal-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></div>
+            <strong data-i18n="modalTitle">这个问题你刚才问过</strong>
+            <p data-i18n="modalDesc">消息还没发出去。继续发送，还是取消？</p>
+            <div class="modal-actions"><span data-i18n="modalContinue">继续发送</span><span data-i18n="modalCancel">取消发送</span></div>
+          </div>
+        </div>
+        <div class="chat-foot"><span data-i18n="cardFoot">仅当前 AI 当前对话生效 · 零上传</span><span class="save">≥90%</span></div>
       </div>
     </div>
+  </div></header>
 
-    <div class="demo reveal">
-      <h3><span class="num">2</span><span data-i18n="d2t">压缩实验室：句子级可视化</span></h3>
-      <p data-i18n="d2d">点击压缩，看 TextRank 如何从原文中选出关键句子（蓝色保留，灰色丢弃）。</p>
-      <div class="sentences" id="sents"></div>
-      <div class="demo-actions"><button class="btn btn-primary" id="comp-run" data-i18n="compress">开始压缩</button><span class="hint" id="comp-hint"></span></div>
-      <div class="ratio-wrap" id="ratio-wrap" style="display:none">
-        <div class="ratio-big" id="ratio">−0%</div>
-        <div class="ratio-meta"><span data-i18n="before">压缩前</span> <b id="tok-b">0</b> tokens<br><span data-i18n="after">压缩后</span> <b id="tok-a">0</b> tokens</div>
-      </div>
-      <div class="mini-bars" id="bars" style="display:none"><div class="mb" title="before"><i id="bar-b"></i></div><span class="arrow">→</span><div class="mb after" title="after"><i id="bar-a"></i></div></div>
+  <div class="stats-strip"><div class="wrap">
+    <div class="strip-item"><div class="strip-num">0</div><div class="strip-label" data-i18n="st1">网络请求</div></div>
+    <div class="strip-item"><div class="strip-num">0</div><div class="strip-label" data-i18n="st2">上传内容</div></div>
+    <div class="strip-item"><div class="strip-num">∞</div><div class="strip-label" data-i18n="st3">本地运行</div></div>
+  </div></div>
+
+  <section id="features"><div class="wrap">
+    <div class="sec-head"><div class="kicker" data-i18n="fk">WHY IT WORKS</div><h2 data-i18n="ft">四层设计，省得明明白白</h2><p data-i18n="fd">不请求任何服务，所有判断都在浏览器本地完成。重复先问，不误伤别的 AI。</p></div>
+    <div class="features">
+      <div class="feature"><div class="f-icon">⚡</div><h3 data-i18n="f1t">重复内容先拦截</h3><p data-i18n="f1d">文本相似度 ≥90% 时弹窗确认。相同问题、相似文件都不会悄悄再发一遍。</p></div>
+      <div class="feature"><div class="f-icon">◎</div><h3 data-i18n="f2t">任意当前 AI</h3><p data-i18n="f2d">DeepSeek、ChatGPT、Claude、Gemini 或自定义 AI 页面都可工作；只比较当前 AI 当前对话。</p></div>
+      <div class="feature"><div class="f-icon">▤</div><h3 data-i18n="f3t">文件也能比对</h3><p data-i18n="f3d">PDF、DOCX、XLSX、PPTX、TXT、Markdown、代码文件都在本地提取文字后比对。</p></div>
+      <div class="feature"><div class="f-icon">◇</div><h3 data-i18n="f4t">轻量拦截历史</h3><p data-i18n="f4d">只存时间、AI、对话 ID、相似度和一小段预览，最多 100 条；不保存完整原文。</p></div>
     </div>
-  </div>
-</div></section>
+  </div></section>
 
-<section id="install"><div class="wrap">
-  <div class="sec-head reveal"><div class="kicker" data-i18n="ik">GET STARTED</div><h2 data-i18n="it">三步开始省额度</h2><p data-i18n="id">无需编译，无需命令行，直接在 Chrome 中加载即可。点击代码块可复制。</p></div>
-  <div class="steps">
-    <div class="step reveal"><h3 data-i18n="s1t">下载并解压</h3><p data-i18n="s1d">点击下方下载按钮获取 ZIP，解压后得到含 manifest.json 的项目文件夹。</p><div class="code" data-copy="DeepSeek-save-resources/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>DeepSeek-save-resources/</span></div></div>
-    <div class="step reveal"><h3 data-i18n="s2t">加载到 Chrome</h3><p data-i18n="s2d">打开扩展页面，开启开发者模式，点击「加载已解压的扩展程序」并选择文件夹。</p><div class="code" data-copy="chrome://extensions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>chrome://extensions</span></div></div>
-    <div class="step reveal"><h3 data-i18n="s3t">正常使用 DeepSeek</h3><p data-i18n="s3d">访问 DeepSeek 开始对话。缓存命中时会弹窗确认，上下文压缩在后台自动完成。</p><div class="code" data-copy="chat.deepseek.com"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>chat.deepseek.com</span></div></div>
-  </div>
-</div></section>
+  <section id="demo" class="soft"><div class="wrap">
+    <div class="sec-head"><div class="kicker" data-i18n="dk">TRY IT LIVE</div><h2 data-i18n="dt">亲手玩一玩</h2><p data-i18n="dd">下面的检测直接运行插件里的真实相似度算法，数据不会离开你的浏览器。</p></div>
+    <div class="demo-grid">
+      <div class="demo">
+        <h3><span class="num">1</span><span data-i18n="d1t">输入一条内容</span></h3>
+        <p data-i18n="d1d">先点「模拟第一次发送」，再改几个字点「再次发送」。</p>
+        <textarea id="rawInput" spellcheck="false" data-i18n-ph="inputPlaceholder" placeholder="例如：1+1 等于几？"></textarea>
+        <div class="demo-actions"><button class="btn btn-primary" id="firstBtn" type="button"><span data-i18n="firstSend">模拟第一次发送</span></button><button class="btn btn-ghost" id="againBtn" type="button"><span data-i18n="againSend">再次发送 / 检测</span></button></div>
+      </div>
+      <div class="demo">
+        <h3><span class="num">2</span><span data-i18n="d2t">检测结果</span></h3>
+        <p data-i18n="d2d">相似度达到 90% 就会触发拦截确认。</p>
+        <div class="result-box"><div class="result-score" id="score">—</div><div class="result-text" id="resultText" data-i18n="resultPlaceholder">等待检测…</div></div>
+        <div class="history-box"><div class="history-title" data-i18n="historyDemo">历史预览</div><div id="historyPreview" class="history-preview" data-i18n="historyEmpty">还没有记录</div></div>
+      </div>
+    </div>
+  </div></section>
 
-<section class="soft" id="faq"><div class="wrap">
-  <div class="sec-head reveal"><div class="kicker" data-i18n="fqk">GOOD TO KNOW</div><h2 data-i18n="fqt">常见问题</h2></div>
-  <div class="faq reveal">
-    <details><summary data-i18n="q1">缓存能解决额度紧张吗？</summary><p data-i18n="a1">缓存只能命中高度重复的请求，是低成本辅助手段，无法替代额度本身。它最适合反复调试同一段 prompt、多次查询同一固定事实的场景。</p></details>
-    <details><summary data-i18n="q2">压缩会改变回答质量吗？</summary><p data-i18n="a2">压缩只作用于较早的轮次，最近 2 轮原文完整保留。摘要采用抽取式算法——从原文挑选关键句子，不编造新内容。你可以在插件弹窗中随时关闭压缩。</p></details>
-    <details><summary data-i18n="q3">我的对话数据会被上传吗？</summary><p data-i18n="a3">不会。缓存存在 chrome.storage.local，摘要在浏览器内用纯 JS 算法计算。插件不请求任何第三方服务，也不需要 API Key。</p></details>
-    <details><summary data-i18n="q4">支持哪些语言？</summary><p data-i18n="a4">网页和插件都会在运行时检测系统语言，中文环境显示中文，英文环境显示英文。摘要算法对中文采用字级 n-gram，对英文采用单词级处理。</p></details>
-    <details><summary data-i18n="q5">我具体要做什么？</summary><p data-i18n="a5">几乎不用做任何事。装上后它自动开启，你照常在 DeepSeek 聊天就好。只有当你问了一个之前问过的问题，才会弹窗问你一句「不问了」还是「继续问」。页面左下角的「已拦截 N」会告诉你它一直在工作。</p></details>
-  </div>
-</div></section>
+  <section id="install"><div class="wrap">
+    <div class="sec-head"><div class="kicker" data-i18n="ik">GET STARTED</div><h2 data-i18n="it">三步装好，之后自动工作</h2><p data-i18n="id">无需编译，无需命令行，直接在 Chrome 中加载即可。</p></div>
+    <div class="steps">
+      <div class="step"><h3 data-i18n="s1t">下载插件</h3><p data-i18n="s1d">点页面上的下载按钮拿到 ZIP，解压后得到含 manifest.json 的文件夹。</p><div class="code">ai-save-resources/</div></div>
+      <div class="step"><h3 data-i18n="s2t">加载到 Chrome</h3><p data-i18n="s2d">打开扩展页面，开启开发者模式，点击「加载已解压的扩展程序」并选择文件夹。</p><div class="code">chrome://extensions</div></div>
+      <div class="step"><h3 data-i18n="s3t">在任意 AI 页面使用</h3><p data-i18n="s3d">正常聊天或上传文件。同一对话里重复发送时，会先弹窗确认。</p><div class="code">chat.deepseek.com</div></div>
+    </div>
+  </div></section>
 
-<div class="cta"><div class="wrap reveal">
-  <h2 data-i18n="ct">开源、免费、即刻可用</h2>
-  <p data-i18n="cd">下载插件装上就能用，或者去 GitHub 点个 Star。</p>
-  <a class="btn btn-primary dl-btn" href="DeepSeek-save-resources.zip" download="DeepSeek-save-resources.zip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 21h14"/></svg><span data-i18n="cb">下载插件 ZIP</span></a>
-  <div class="dl-note" data-i18n="dn">ZIP 约 25KB · 含完整源码 · MIT 开源</div>
-</div></div>
+  <section class="soft" id="faq"><div class="wrap">
+    <div class="sec-head"><div class="kicker" data-i18n="fqk">GOOD TO KNOW</div><h2 data-i18n="fqt">常见问题</h2></div>
+    <div class="faq">
+      <details><summary data-i18n="q1">会上传我输入的内容吗？</summary><p data-i18n="a1">不会。相似度判断、文件解析、历史记录全部在本机完成，插件不发起任何网络请求。</p></details>
+      <details><summary data-i18n="q2">跨 AI 会互相拦截吗？</summary><p data-i18n="a2">不会。记录按「AI + 当前对话」隔离：在 DeepSeek 问过 1+1，再去 ChatGPT 问同样的问题不会触发拦截。</p></details>
+      <details><summary data-i18n="q3">历史会保存原文吗？</summary><p data-i18n="a3">不会保存完整原文。每条记录只有时间、AI、对话 ID、相似度、类型和一小段预览，最多 100 条，可一键清空。</p></details>
+      <details><summary data-i18n="q4">扫描版 PDF 怎么办？</summary><p data-i18n="a4">扫描版图片 PDF 没有文字层，无法提取文本；需要先做 OCR，再上传 TXT / Markdown 等文本格式。</p></details>
+    </div>
+  </div></section>
 
-<footer><div class="wrap"><p>DeepSeek Save Resources · MIT License · <a href="https://github.com/BugDealer996" target="_blank" rel="noopener">BugDealer996</a></p></div></footer>
+  <div class="cta"><div class="wrap">
+    <h2 data-i18n="ct">开源、免费、即刻可用</h2>
+    <p data-i18n="cd">下载 ZIP 解压后，在 Chrome 扩展页加载即可。</p>
+    <a class="btn btn-primary dl-btn" href="ai-save-resources.zip" download><span data-i18n="cb">下载插件 ZIP</span> ↓</a>
+    <div class="dl-note" data-i18n="dn">纯本地运行 · 无 API 调用 · MIT 开源</div>
+  </div></div>
 
-<script src="i18n.js"></script>
-<script src="summarizer.js"></script>
-<script>
-(function(){
-'use strict';
-document.documentElement.classList.add('js-ready');
-var zh=(window.DSR_I18N&&window.DSR_I18N.lang)==='zh';
-var SITE={
- navFeat:['功能','Features'],navDemo:['体验','Demo'],navInstall:['安装','Install'],navFaq:['问答','FAQ'],navDl:['下载插件','Download'],
- pill:['100% 本地运行 · 零 API 调用','100% on-device · Zero API calls'],
- heroDesc:['装上就自动干活，你照常聊天就行。遇到问过的问题，我只弹一句：「不问了」直接用上次的答案，还是「继续问」。全程不用设置。','Install it and forget it — just chat normally. Ask something twice and a simple popup asks: skip it with the last answer, or ask anyway. No setup needed.'],
- heroDl:['立即下载插件','Download extension'],heroGh:['查看源码','View source'],
- note:['无需设置 · 无需账号 · 无需密钥 · 装上就自动工作','No setup · No account · No API key · Works right after install'],
- refreshTip:['装好后如果页面没反应，按 {KEY} 刷新一次即可（已打开的页面不会自动生效）','If nothing happens after install, press {KEY} once (already-open pages need a refresh)'],
- chatTitle:['DeepSeek 对话','DeepSeek chat'],chatReady:['准备就绪','Ready'],chatSend:['正在发送...','Sending...'],chatHit:['⚡ 缓存命中','⚡ Cache hit'],chatDone:['发送完成','Sent'],
- st1:['缓存命中 · 零网络请求','Cache hits · zero requests'],st2:['Token 消耗 · 本地压缩','Tokens cut by compression'],st3:['毫秒完成摘要计算','Milliseconds to summarize'],
- fk:['WHY IT WORKS','WHY IT WORKS'],ft:['四层设计，省得明明白白','Four layers of savings'],fd:['不依赖任何外部 API，所有优化都在浏览器本地完成。轻量、快速、可随时关闭。','No external APIs. Every optimization runs locally. Lightweight, fast, easy to turn off.'],
- f1t:['重复问题自动拦一下','Repeats caught for you'],f1d:['同一个问题再问一次时，弹窗只给你两个选择：「不问了」直接用上次的答案，或「继续问」。整个过程零网络请求。','Ask the same thing again and a simple popup offers two choices: skip it with the last answer, or ask anyway. Zero network requests.'],
- f2t:['上下文摘要压缩','Context compression'],f2d:['较早的轮次用 TextRank + TF-IDF + MMR 抽取式摘要替代原文，直接减少每次请求的 token 量。','Older turns replaced with extractive summaries (TextRank + TF-IDF + MMR), cutting tokens per request.'],
- f3t:['纯本地 · 零成本','On-device · Zero cost'],f3d:['不需要 API Key，不上传对话内容，不产生任何额外费用。数据只存在 chrome.storage.local。','No API key, no uploads, no extra cost. Data lives only in chrome.storage.local.'],
- f4t:['中英双语自动切换','Auto bilingual UI'],f4d:['网页与插件都在运行时检测系统语言：中文环境显示中文，英文环境显示英文，无需手动设置。','Both site and extension detect system language at runtime — Chinese or English, no manual setup.'],
- dk:['TRY IT LIVE','TRY IT LIVE'],dt:['亲手玩一玩','Play with it'],dd:['下面的演示直接运行插件里的真实算法，数据与算法均不离开你的浏览器。','These demos run the extension\'s real algorithms. Nothing leaves your browser.'],
- d1t:['缓存实验室：发两次看看','Cache lab: send it twice'],d1d:['同一个问题发送两次，观察第二次如何命中缓存、跳过请求。','Send the same question twice to see the second hit skip the request.'],
- cph:['输入一个问题，例如：解释一下 TextRank 算法','Type a question, e.g. Explain TextRank in simple terms'],
- send:['发送请求','Send'],reset:['重置','Reset'],
- sr1:['计算 SHA-256 哈希','Compute SHA-256 hash'],sr2:['查询本地缓存','Look up local cache'],sr3:['返回结果','Return result'],
- first:['首次 · 已缓存','First · cached'],hit:['命中！','HIT!'],miss:['未命中','Miss'],net:['发送网络请求','Network request'],cached:['使用缓存，零消耗','From cache, zero cost'],newreq:['新请求，消耗额度','New request, quota used'],
- summary1:['第二次发送直接命中缓存，','Second send hit the cache,'],summary2:['额度消耗降为','quota cost dropped to'],
- d2t:['压缩实验室：句子级可视化','Compression lab: sentence-level'],d2d:['点击压缩，看 TextRank 如何从原文中选出关键句子（蓝色保留，灰色丢弃）。','Hit compress to watch TextRank pick key sentences (blue = kept, gray = dropped).'],
- compress:['开始压缩','Compress'],before:['压缩前','Before'],after:['压缩后','After'],
- ik:['GET STARTED','GET STARTED'],it:['三步开始省额度','Start saving in 3 steps'],id:['无需编译，无需命令行，直接在 Chrome 中加载即可。点击代码块可复制。','No build, no command line — load it in Chrome. Click a code block to copy.'],
- s1t:['下载并解压','Download & unzip'],s1d:['点击下方下载按钮获取 ZIP，解压后得到含 manifest.json 的项目文件夹。','Click download below, unzip, and get the folder with manifest.json.'],
- s2t:['加载到 Chrome','Load in Chrome'],s2d:['打开扩展页面，开启开发者模式，点击「加载已解压的扩展程序」并选择文件夹。','Open the extensions page, enable Developer mode, click "Load unpacked", select the folder.'],
- s3t:['正常使用 DeepSeek','Use DeepSeek as usual'],s3d:['装好后什么都不用设置，照常聊天即可。遇到重复问题会弹窗问你一句，点「不问了」或「继续问」就行。','Nothing to configure after install — just chat. On a repeat question, a popup asks you to pick "Skip it" or "Ask anyway".'],
- copied:['已复制！','Copied!'],
- fqk:['GOOD TO KNOW','GOOD TO KNOW'],fqt:['常见问题','FAQ'],
- q1:['缓存能解决额度紧张吗？','Can caching solve quota limits?'],a1:['缓存只能命中高度重复的请求，是低成本辅助手段，无法替代额度本身。它最适合反复调试同一段 prompt、多次查询同一固定事实的场景。','Caching only hits highly repetitive requests. It is a low-cost aid, not a quota replacement. Best for debugging the same prompt or looking up the same fact repeatedly.'],
- q2:['压缩会改变回答质量吗？','Does compression affect quality?'],a2:['压缩只作用于较早的轮次，最近 2 轮原文完整保留。摘要采用抽取式算法——从原文挑选关键句子，不编造新内容。你可以在插件弹窗中随时关闭压缩。','Only older turns are compressed; the latest 2 stay intact. Extractive summaries pick real sentences — never invented. Disable compression anytime in the popup.'],
- q3:['我的对话数据会被上传吗？','Is my data uploaded?'],a3:['不会。缓存存在 chrome.storage.local，摘要在浏览器内用纯 JS 算法计算。插件不请求任何第三方服务，也不需要 API Key。','No. Caches live in chrome.storage.local and summaries are computed with pure JS. No third-party requests, no API key.'],
- q4:['支持哪些语言？','Which languages?'],a4:['网页和插件都会在运行时检测系统语言，中文环境显示中文，英文环境显示英文。摘要算法对中文采用字级 n-gram，对英文采用单词级处理。','Both detect system language at runtime. The summarizer uses character n-grams for Chinese and word tokens for English.'],
- q5:['我具体要做什么？','What do I need to do?'],a5:['几乎不用做任何事。装上后它自动开启，你照常在 DeepSeek 聊天就好。只有当你问了一个之前问过的问题，才会弹窗问你一句「不问了」还是「继续问」。页面左下角的「已拦截 N」会告诉你它一直在工作。','Almost nothing. It turns on by itself — just chat normally. Only when you repeat a question will it ask "Skip it" or "Ask anyway". The "Intercepted N" badge shows it is working.'],
- ct:['开源、免费、即刻可用','Open source, free, ready'],cd:['下载插件装上就能用，或者去 GitHub 点个 Star。','Download, install, and go — or star it on GitHub.'],cb:['下载插件 ZIP','Download ZIP'],dn:['ZIP 约 25KB · 含完整源码 · MIT 开源','~25KB ZIP · Full source · MIT licensed']
-};
-function T(k){var p=SITE[k];return p?p[zh?0:1]:k}
-document.querySelectorAll('[data-i18n]').forEach(function(e){e.textContent=T(e.getAttribute('data-i18n'))});
-document.querySelectorAll('[data-i18n-ph]').forEach(function(e){e.placeholder=T(e.getAttribute('data-i18n-ph'))});
-document.documentElement.lang=zh?'zh-CN':'en';
+  <footer><div class="wrap"><p>AI Save Resources · MIT License · <a href="https://github.com/BugDealer996" target="_blank" rel="noopener">BugDealer996</a></p></div></footer>
 
-/* 按操作系统显示正确的刷新快捷键：Windows=F5，macOS=⌘R，Linux=Ctrl+R */
-function refreshKey(){
-  var p='';
-  try{p=((navigator.userAgentData&&navigator.userAgentData.platform)||navigator.platform||navigator.userAgent||'')}catch(e){}
-  if(/Mac|iPhone|iPad|iPod/i.test(p))return '⌘ + R';
-  if(/Linux/i.test(p))return 'Ctrl + R';
-  return 'F5';
-}
-var rtEl=document.querySelector('[data-i18n="refreshTip"]');
-if(rtEl)rtEl.textContent=T('refreshTip').replace('{KEY}',refreshKey());
-
-/* 打字机 */
-var phrases=zh?['让每一次 DeepSeek 提问','都更省一点']:['Make every DeepSeek prompt','count'];
-var typed=document.getElementById('typed'),ci=0,pi=0,del=false;
-function type(){
- var full=phrases[pi];
- if(!del){ci++;typed.textContent=full.slice(0,ci);if(ci>=full.length){del=true;setTimeout(type,1900);return}}
- else{ci--;typed.textContent=full.slice(0,ci);if(ci<=0){del=false;pi=(pi+1)%phrases.length}}
- setTimeout(type,del?28:62);
-}
-type();
-
-/* 鼠标光晕 */
-document.addEventListener('mousemove',function(e){document.documentElement.style.setProperty('--mx',e.clientX+'px');document.documentElement.style.setProperty('--my',e.clientY+'px')});
-
-/* 进度条 */
-window.addEventListener('scroll',function(){
- var h=document.documentElement,sc=h.scrollTop||document.body.scrollTop,max=h.scrollHeight-h.clientHeight;
- document.getElementById('progress').style.width=(max>0?sc/max*100:0)+'%';
-},{passive:true});
-
-/* 数字滚动 */
-function countUp(el,to,dec){var s=0,step=Math.max(1,to/45);var t=setInterval(function(){s+=step;if(s>=to){s=to;clearInterval(t)}el.innerHTML=dec?Number(s).toFixed(1):Math.round(s).toLocaleString()},24)}
-var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){io.unobserve(e.target);var el=e.target;
- if(el.id==='st1')countUp(el,0,false);if(el.id==='st2')countUp(el,4680,false);if(el.id==='st3')countUp(el,5,true);
- if(el.id==='st3')setTimeout(function(){el.innerHTML='&lt;5<small>ms</small>'},1300);
-}})},{threshold:.5});
-['st1','st2','st3'].forEach(function(id){io.observe(document.getElementById(id))});
-
-/* 对话模拟 */
-var cq=document.getElementById('cq1'),ca=document.getElementById('ca1'),status=document.getElementById('chat-status'),save=document.getElementById('chat-save');
-var q=zh?'解释一下 TextRank 算法':'Explain TextRank in simple terms';
-var a1=zh?'TextRank 是一种基于图算法的抽取式摘要方法，通过句子相似度构建图并迭代计算重要性得分。':'TextRank is a graph-based extractive summarizer that builds a similarity graph and ranks sentences iteratively.';
-cq.textContent=q;
-function typeAI(text,cb){ca.textContent='';var i=0;var t=setInterval(function(){i++;ca.textContent=text.slice(0,i);if(i>=text.length){clearInterval(t);if(cb)cb()}},16)}
-setTimeout(function(){status.textContent=T('chatSend');typeAI(a1,function(){status.textContent=T('chatDone');setTimeout(round2,1400)})},900);
-function round2(){
- var body=document.getElementById('chat-body');
- body.insertAdjacentHTML('beforeend','<div class="msg user"><div class="av">U</div><div class="bubble">'+q+'</div></div>');
- setTimeout(function(){
-  body.insertAdjacentHTML('beforeend','<div class="msg ai"><div class="av">D</div><div class="bubble"><span class="tag cache">⚡ '+T('chatHit')+'</span><br>'+a1+'</div></div>');
-  status.textContent=T('chatHit');save.textContent='⚡ 1';save.classList.add('show');
-  body.parentElement.querySelectorAll('.msg').forEach(function(m,i){if(i>3)m.style.display='none'});
- },500);
-}
-
-/* 缓存实验室 */
-var cacheSeen=new Map();
-async function sha(t){var b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));return Array.from(new Uint8Array(b)).map(function(x){return x.toString(16).padStart(2,'0')}).join('')}
-document.getElementById('cache-send').addEventListener('click',async function(){
- var text=document.getElementById('cache-input').value.trim();if(!text)return;
- var hex=await sha(text),hit=cacheSeen.has(hex);cacheSeen.set(hex,(cacheSeen.get(hex)||0)+1);
- document.getElementById('hashv').textContent=hex.slice(0,12)+'…';
- document.getElementById('tag2').textContent=hit?T('hit'):T('first');
- document.getElementById('tag2').className='stage-tag '+(hit?'free':'net');
- document.getElementById('tag3').textContent=hit?T('cached'):T('newreq');
- document.getElementById('tag3').className='stage-tag '+(hit?'free':'cost');
- var stage=document.getElementById('cache-stage');stage.classList.remove('show');void stage.offsetWidth;stage.classList.add('show');
- ['sr1','sr2','sr3'].forEach(function(id,i){var r=document.getElementById(id);r.style.animation='none';void r.offsetWidth;r.style.animation='slideIn .35s '+(i*.16)+'s forwards'});
- document.getElementById('costbar').style.width='0';
- setTimeout(function(){document.getElementById('costbar').style.width=(hit?'3':'100')+'%'},400);
- var sum=document.getElementById('cache-summary');
- sum.innerHTML=T('summary1')+' <b>'+(cacheSeen.get(hex)-1)+'</b> '+(zh?'次':'')+' · '+T('summary2')+' <b>100%</b>';
- sum.classList.add('show');
- document.getElementById('cache-hint').textContent=zh?'已发送 '+(cacheSeen.size&&Array.from(cacheSeen.values()).reduce(function(a,b){return a+b},0))+' 次':'Sent '+Array.from(cacheSeen.values()).reduce(function(a,b){return a+b},0)+' times';
-});
-document.getElementById('cache-reset').addEventListener('click',function(){cacheSeen.clear();document.getElementById('cache-stage').classList.remove('show');document.getElementById('cache-hint').textContent=''});
-
-/* 压缩实验室 - 句子级 */
-var demoText=zh?'DeepSeek 是一款强大的语言模型。它可以帮助用户完成各种任务。响应缓存可以减少重复请求。上下文压缩能够降低 token 消耗。本地摘要算法无需调用 API。这些功能组合起来非常实用。精确匹配是 MVP 的首选方案。抽取式摘要保留原文中的关键句子。整个处理过程在浏览器本地完成。':'DeepSeek is a powerful language model. It helps users with many tasks. Response caching reduces repeated requests. Context compression lowers token usage. Local summarization needs no API. These features work great together. Exact matching is the MVP choice. Extractive summaries keep key sentences. Everything runs locally in the browser.';
-var sents=window.DSR_SUMMARIZER.splitSentences(demoText);
-var box=document.getElementById('sents');
-sents.forEach(function(s){var e=document.createElement('span');e.className='sent';e.textContent=s;box.appendChild(e)});
-document.getElementById('comp-run').addEventListener('click',function(){
- var out=window.DSR_SUMMARIZER.summarize(demoText,{ratio:.35});
- var kept=window.DSR_SUMMARIZER.splitSentences(out);
- Array.prototype.forEach.call(box.children,function(el,i){
-  el.classList.remove('keep','drop');
-  setTimeout(function(){var isKeep=kept.some(function(k){return k.indexOf(el.textContent.slice(0,12))===0||el.textContent.indexOf(k.slice(0,12))===0});el.classList.add(isKeep?'keep':'drop')},i*70)
- });
- var b=window.DSR_SUMMARIZER.estimateTokens(demoText),a=window.DSR_SUMMARIZER.estimateTokens(out);
- var saved=b?Math.max(0,Math.round((1-a/b)*100)):0;
- setTimeout(function(){
-  document.getElementById('ratio-wrap').style.display='flex';document.getElementById('bars').style.display='flex';
-  document.getElementById('ratio').textContent='−'+saved+'%';
-  document.getElementById('tok-b').textContent=b;document.getElementById('tok-a').textContent=a;
-  document.getElementById('bar-b').style.width='100%';document.getElementById('bar-a').style.width='0';
-  setTimeout(function(){document.getElementById('bar-a').style.width=Math.max(4,a/b*100)+'%'},80);
-  document.getElementById('comp-hint').textContent=zh?'已用真实 TextRank 算法计算':'Computed with real TextRank';
- },sents.length*70+120);
-});
-
-/* 复制代码 */
-document.querySelectorAll('.code').forEach(function(c){c.addEventListener('click',function(){
- var txt=c.getAttribute('data-copy');
- if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).catch(function(){})}
- var span=c.querySelector('span:last-child'),old=span.textContent;span.textContent=T('copied');c.classList.add('copied');
- setTimeout(function(){span.textContent=old;c.classList.remove('copied')},1600)
-})});
-
-/* 滚动显现 */
-var revealEls=document.querySelectorAll('.reveal');
-if('IntersectionObserver' in window){
- var ro=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');ro.unobserve(e.target)}})},{threshold:.05,rootMargin:'0px 0px 40px 0px'});
- revealEls.forEach(function(e){ro.observe(e)});
- setTimeout(function(){revealEls.forEach(function(e){e.classList.add('in')})},3000);
-}else{revealEls.forEach(function(e){e.classList.add('in')})}
-})();
-</script>
+  <script src="similarity.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>
