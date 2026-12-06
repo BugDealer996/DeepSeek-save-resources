@@ -100,7 +100,69 @@
     return bestScore >= threshold ? { entry: best, score: bestScore } : { entry: null, score: bestScore };
   }
 
-  var api = { similarity: similarity, findSimilar: findSimilar, normalize: normalize, signature: signature };
+  /** 语气词/礼貌前缀：去掉后再比核心内容，用于「换个说法问同一件事」。 */
+  var FILLER = [
+    '我想知道', '我想问', '我想了解', '告诉我', '谁知道', '哪知道', '请问一下',
+    '麻烦你', '麻烦', '请问', '帮我', '我想', '知道', '告诉', '能不能',
+    '可不可以', '是不是', '一下', '这个', '那个', '请', '问', '吗', '呢',
+    '啊', '吧', '呀', '哦', '嗯', '的', '了', '你', '我', '他', '她', '它'
+  ];
+
+  /** 提取核心特征：数字序列（强特征）+ 去语气词后的中文/英文实义字。 */
+  function coreFeatures(text) {
+    var raw = String(text || '');
+    var numbers = raw.match(/\d+/g) || [];
+    var cleaned = raw;
+    FILLER.forEach(function (w) { cleaned = cleaned.split(w).join(''); });
+    var tokens = Object.create(null);
+    numbers.forEach(function (n) { tokens['n:' + n] = true; });
+    var words = cleaned.toLowerCase().match(/[a-z0-9]+/g) || [];
+    words.forEach(function (w) { if (!/^\d+$/.test(w)) tokens['w:' + w] = true; });
+    var zh = (cleaned.match(/[\u4e00-\u9fa5]+/g) || []).join('');
+    for (var i = 0; i < zh.length; i += 1) {
+      tokens['c:' + zh.charAt(i)] = true;
+      if (i + 1 < zh.length) tokens['b:' + zh.slice(i, i + 2)] = true;
+    }
+    return { tokens: tokens, numbers: numbers.join(','), keys: Object.keys(tokens) };
+  }
+
+  /**
+   * 核心特征匹配：换说法但问同一件事也能识别。
+   * 数字序列完全一致时直接判为重复（如「告诉我1+1等于几」和「1+1？答案是什么」）；
+   * 否则用去语气词后的实义特征做 Jaccard。
+   */
+  function coreMatch(a, b) {
+    var A = coreFeatures(a), B = coreFeatures(b);
+    if (!A.keys.length || !B.keys.length) return 0;
+    if (A.numbers && A.numbers === B.numbers) return 1;
+    var inter = 0;
+    for (var i = 0; i < A.keys.length; i += 1) {
+      if (B.tokens[A.keys[i]]) inter += 1;
+    }
+    var union = A.keys.length + B.keys.length - inter;
+    return union ? inter / union : 0;
+  }
+
+  /** 找出核心特征达到阈值的最佳条目。 */
+  function findCoreMatch(prompt, entries, threshold) {
+    threshold = threshold || 0.9;
+    var best = null, bestScore = 0;
+    if (!prompt || !Array.isArray(entries)) return { entry: null, score: 0 };
+    for (var i = 0; i < entries.length; i += 1) {
+      var e = entries[i];
+      if (!e) continue;
+      var candidate = e.prompt || (e.fingerprint && e.fingerprint.text) || '';
+      if (!candidate) continue;
+      var score = coreMatch(prompt, candidate);
+      if (score > bestScore) { bestScore = score; best = e; }
+    }
+    return bestScore >= threshold ? { entry: best, score: bestScore } : { entry: null, score: bestScore };
+  }
+
+  var api = {
+    similarity: similarity, findSimilar: findSimilar, normalize: normalize,
+    signature: signature, coreMatch: coreMatch, findCoreMatch: findCoreMatch
+  };
   root.DSR_SIMILARITY = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

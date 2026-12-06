@@ -55,3 +55,14 @@ test('signature samples head, middle and tail of long text', () => {
   assert.ok(sig.text.startsWith('block0'));
   assert.ok(sig.text.endsWith('block299'));
 });
+
+test('core match catches rephrased questions with the same numbers', () => {
+  assert.ok(sim.coreMatch('告诉我1+1等于几', '我想知道1+1等于几') >= 0.9);
+  assert.ok(sim.coreMatch('1+1？你知道答案吗？', '告诉我1+1等于几') >= 0.9);
+});
+
+test('core match does not catch different numbers or unrelated topics', () => {
+  assert.ok(sim.coreMatch('我想知道1+1等于几', '1+2等于几') < 0.9);
+  assert.ok(sim.coreMatch('今天天气怎么样', '明天天气怎么样') < 0.9);
+  assert.ok(sim.coreMatch('总结这段代码的时间复杂度', '优化这段代码的算法') < 0.9);
+});

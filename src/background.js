@@ -179,10 +179,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const probe = sim && sim.signature ? sim.signature(text, 1600).text : text;
           const scopedSeen = Object.values(seen).filter(function (h) { return h.scope === msg.scope; });
           const scopedHistory = history.filter(function (h) { return h.scope === msg.scope; });
+          const candidates = scopedSeen.concat(scopedHistory);
           let best = null, score = 0;
           if (sim && probe) {
-            const r = sim.findSimilar(probe, scopedSeen.concat(scopedHistory), DUPLICATE_THRESHOLD);
+            const r = sim.findSimilar(probe, candidates, DUPLICATE_THRESHOLD);
             best = r.entry; score = r.score;
+            // 换说法但核心内容相同（如「告诉我1+1等于几」vs「我想知道1+1等于几」）。
+            if (!best && sim.findCoreMatch) {
+              const c = sim.findCoreMatch(text, candidates, DUPLICATE_THRESHOLD);
+              best = c.entry; score = c.score;
+            }
           }
           sendResponse({ ok: true, hit: !!best, exact: false, entry: best, score });
           break;
