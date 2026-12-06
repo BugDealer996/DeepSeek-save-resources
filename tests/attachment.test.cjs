@@ -209,8 +209,79 @@ test('force removes the stale chip if no X click takes effect', async () => {
   };
 
   ATT.removeAttachment(file, input, doc);
-  await new Promise(resolve => setTimeout(resolve, 320));
+  await new Promise(resolve => setTimeout(resolve, 350));
 
   assert.equal(body.children.indexOf(chip), -1, 'stale chip must be removed from the page');
   assert.equal(input.value, '');
+});
+
+function makeResetDoc(textareaValue) {
+  class FakeEvent { constructor(type, init) { this.type = type; this.init = init || {}; } }
+  const store = new Map();
+  const sessionStorage = {
+    getItem(k) { return store.has(k) ? store.get(k) : null; },
+    setItem(k, v) { store.set(k, String(v)); },
+    removeItem(k) { store.delete(k); }
+  };
+  const textarea = new El({
+    tagName: 'TEXTAREA', value: textareaValue || '',
+    attrs: { placeholder: 'Ask anything' }
+  });
+  const body = new El({ tagName: 'BODY', children: [textarea] });
+  let reloads = 0;
+  const view = {
+    Event: FakeEvent,
+    MouseEvent: FakeEvent,
+    sessionStorage,
+    scrollY: 0,
+    scrollTo() {},
+    location: { href: 'https://chat.example.com/c/123', reload() { reloads += 1; } }
+  };
+  const doc = {
+    body,
+    defaultView: view,
+    querySelectorAll(sel) {
+      if (sel.indexOf('textarea') === -1) return [];
+      return [textarea];
+    }
+  };
+  return { doc, store, textarea, sessionStorage, reloads: () => reloads };
+}
+
+test('hard reset saves unsent text and restores it after reload', async () => {
+  const before = makeResetDoc('请解释这段代码');
+  assert.equal(ATT.hardReset({ name: 'report.pdf' }, before.doc), true);
+  assert.equal(before.reloads(), 1);
+  assert.equal(JSON.parse(before.store.get(ATT.RESET_KEY)).editors[0].value, '请解释这段代码');
+
+  const after = makeResetDoc('');
+  // Simulate a fresh page reading the same sessionStorage and URL.
+  before.store.forEach(function (v, k) { after.store.set(k, v); });
+  assert.equal(ATT.restoreComposer(after.doc), true);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(after.textarea.value, '请解释这段代码');
+  assert.ok(after.textarea.events.some(e => e.type === 'input'));
+  assert.equal(after.store.has(ATT.RESET_KEY), false, 'restore marker is consumed once');
+});
+
+test('page reset is used when the site never accepts the removal click', async () => {
+  class FakeEvent { constructor(type, init) { this.type = type; this.init = init || {}; } }
+  const file = { name: 'unknown-file.bin', size: 99 };
+  const base = makeResetDoc('draft text');
+  const input = new El({ tagName: 'INPUT', type: 'file', files: [file] });
+  const chip = new El({ tagName: 'DIV', textContent: 'unknown-file.bin' });
+  base.doc.body.children.push(input, chip);
+  base.doc.querySelectorAll = function (sel) {
+    if (sel === 'input[type="file"]') return [input];
+    if (sel === 'body *') return [input, chip];
+    if (sel.indexOf('textarea') !== -1) return base.doc.body.children.filter(c => c.tagName === 'TEXTAREA');
+    return [];
+  };
+  base.doc.defaultView.elementFromPoint = function () { return null; };
+
+  ATT.removeAttachment(file, input, base.doc);
+  await new Promise(resolve => setTimeout(resolve, 350));
+
+  assert.equal(base.reloads(), 1, 'site-independent reset must run when no X click worked');
+  assert.equal(base.store.has(ATT.RESET_KEY), true, 'draft text was saved before reset');
 });

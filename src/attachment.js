@@ -1,10 +1,18 @@
 /*
- * attachment.js — best-effort local removal of a just-added upload.
- * Used when the user cancels a duplicate-file warning: clear the real file
- * input(s), then remove the visible attachment chip. Many AI pages render the
- * X with no aria-label/title/class, so we also click the chip's right edge by
- * coordinates, which works for plain <div>, <svg> and CSS pseudo-elements.
- * No network calls, no DOM rewriting beyond the current page.
+ * attachment.js — cancel-safe local removal of a just-added upload.
+ *
+ * Strategy, from least to most disruptive:
+ *   1. clear the real file input(s) and fire change/input;
+ *   2. click the site's own attachment X (labelled control, or chip right-edge
+ *      coordinates for unlabelled SVG / CSS pseudo-element icons);
+ *   3. if the site did not react, delete the stale chip from the DOM;
+ *   4. FINAL GUARANTEE: reload the page so the site's in-memory upload state
+ *      is discarded too. The unsent composer text is saved before reload and
+ *      restored afterwards, so the user does not lose what they typed.
+ *
+ * Steps 1-3 cover the common case without a reload. Step 4 is the only method
+ * that works on every AI site, because it resets the page itself instead of
+ * guessing at site-specific UI internals. No network calls are made here.
  */
 (function (root, factory) {
   'use strict';
@@ -13,6 +21,9 @@
   root.DSR_ATTACHMENT = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
+
+  var RESET_KEY = 'dsr_attachment_reset_v1';
+  var RESET_MAX_AGE_MS = 120000;
 
   function sameFile(a, b) {
     if (!a || !b || !a.name || !b.name || a.name !== b.name) return false;
@@ -132,8 +143,6 @@
     if (!target) return false;
     if (target !== chip && chip.contains && !chip.contains(target)) return false;
 
-    // Do not click a large label; only a small icon (or the chip itself when
-    // the X is a pseudo-element) can be the remove affordance.
     if (target !== chip) {
       var tr = null;
       try { tr = target.getBoundingClientRect ? target.getBoundingClientRect() : null; } catch (e) { /* ignore */ }
@@ -158,43 +167,37 @@
     return false;
   }
 
-  /**
-   * Last resort: if the X click did not make the site remove its chip,
-   * delete the still-visible chip element from the page directly.
-   * This guarantees the attachment disappears visually; it cannot undo any
-   * upload the site already made to its own server.
-   */
-  function forceRemoveStaleChip(file, doc, delay) {
+  function findChips(file, doc) {
     var keys = nameKeys(file);
-    if (!keys.length || !doc || typeof doc.querySelectorAll !== 'function') return;
-    setTimeout(function () {
+    if (!keys.length || !doc || typeof doc.querySelectorAll !== 'function') return [];
+    var all = Array.prototype.slice.call(doc.querySelectorAll('body *'));
+    return all.filter(function (el) {
+      if (isOurModal(el)) return false;
+      if (!matchesName(el.textContent, keys)) return false;
+      if (el.isConnected === false) return false;
+      var r = null;
+      try { r = el.getBoundingClientRect ? el.getBoundingClientRect() : null; } catch (e) { /* ignore */ }
+      if (r && (r.width > 520 || r.height > 100)) return false;
+      return true;
+    }).sort(function (a, b) { return depth(b, doc.body) - depth(a, doc.body); });
+  }
+
+  /** Delete any still-visible chip immediately (visual cleanup only). */
+  function deleteStaleChips(file, doc) {
+    findChips(file, doc).forEach(function (el) {
       try {
-        var all = Array.prototype.slice.call(doc.querySelectorAll('body *'));
-        all.forEach(function (el) {
-          if (isOurModal(el) || !matchesName(el.textContent, keys)) return;
-          if (el.isConnected === false) return;
-          var r = null;
-          try { r = el.getBoundingClientRect ? el.getBoundingClientRect() : null; } catch (e) { /* ignore */ }
-          if (r && (r.width > 520 || r.height > 100)) return;
-          if (el.parentNode && typeof el.parentNode.removeChild === 'function') {
-            el.parentNode.removeChild(el);
-          }
-        });
+        if (el.parentNode && typeof el.parentNode.removeChild === 'function') el.parentNode.removeChild(el);
       } catch (e) { /* ignore */ }
-    }, delay || 240);
+    });
+  }
+
+  function forceRemoveStaleChip(file, doc, delay) {
+    setTimeout(function () { deleteStaleChips(file, doc); }, delay || 240);
   }
 
   /** Click the X on a visible attachment chip whose text includes the filename. */
   function removeVisibleChip(file, doc) {
-    var keys = nameKeys(file);
-    if (!keys.length || !doc || typeof doc.querySelectorAll !== 'function') return false;
-    var all = Array.prototype.slice.call(doc.querySelectorAll('body *'));
-    var chips = all.filter(function (el) {
-      if (isOurModal(el)) return false;
-      return matchesName(el.textContent, keys);
-    });
-    chips.sort(function (a, b) { return depth(b, doc.body) - depth(a, doc.body); });
-
+    var chips = findChips(file, doc);
     for (var i = 0; i < chips.length; i += 1) {
       var chip = chips[i];
       var box = chipBox(chip);
@@ -203,6 +206,154 @@
       if (clickLabelledControl(box, chip, doc)) return true;
     }
     return false;
+  }
+
+  function getStore(doc) {
+    try {
+      return (doc && doc.defaultView && doc.defaultView.sessionStorage) ||
+        (typeof sessionStorage !== 'undefined' ? sessionStorage : null);
+    } catch (e) { return null; }
+  }
+
+  function editorList(doc) {
+    if (!doc || typeof doc.querySelectorAll !== 'function') return [];
+    try {
+      return Array.prototype.slice.call(doc.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]'));
+    } catch (e) { return []; }
+  }
+
+  function editorValue(el) {
+    if (!el) return '';
+    if (String(el.tagName || '').toLowerCase() === 'textarea') return String(el.value || '');
+    return String(el.innerText != null ? el.innerText : (el.textContent || ''));
+  }
+
+  function editorTag(el) {
+    return String(el.tagName || '').toLowerCase();
+  }
+
+  /** Save unsent text so a page reset does not lose what the user typed. */
+  function captureComposer(doc, file) {
+    var d = doc || (typeof document !== 'undefined' ? document : null);
+    var st = getStore(d);
+    if (!st) return false;
+    var editors = editorList(d).map(function (el) {
+      return {
+        tag: editorTag(el),
+        placeholder: String(el.getAttribute && el.getAttribute('placeholder') || ''),
+        value: editorValue(el)
+      };
+    });
+    var view = d && d.defaultView;
+    var payload = {
+      ts: Date.now(),
+      url: (view && view.location && view.location.href) || '',
+      file: (file && file.name) || '',
+      scrollY: (view && typeof view.scrollY === 'number') ? view.scrollY : 0,
+      editors: editors
+    };
+    try {
+      st.setItem(RESET_KEY, JSON.stringify(payload));
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function setValue(el, value) {
+    try {
+      if (editorTag(el) === 'textarea') {
+        var proto = Object.getPrototypeOf(el);
+        var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+        if (desc && typeof desc.set === 'function') desc.set.call(el, value);
+        else el.value = value;
+      } else {
+        el.textContent = value;
+      }
+      var view = (typeof document !== 'undefined' && document.defaultView) || {};
+      var E = view.Event || (typeof Event !== 'undefined' ? Event : null);
+      if (E) {
+        el.dispatchEvent(new E('input', { bubbles: true }));
+        el.dispatchEvent(new E('change', { bubbles: true }));
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+
+  /** Restore the composer after a reset-page reload. Safe to call on every load. */
+  function restoreComposer(doc) {
+    var d = doc || (typeof document !== 'undefined' ? document : null);
+    var st = getStore(d);
+    if (!st) return false;
+    var raw;
+    try { raw = st.getItem(RESET_KEY); } catch (e) { return false; }
+    if (!raw) return false;
+    try { st.removeItem(RESET_KEY); } catch (e) { /* ignore */ }
+
+    var saved;
+    try { saved = JSON.parse(raw); } catch (e) { return false; }
+    if (!saved || !saved.editors || !Array.isArray(saved.editors)) return false;
+    var view = d && d.defaultView;
+    var href = (view && view.location && view.location.href) || '';
+    if (Date.now() - (saved.ts || 0) > RESET_MAX_AGE_MS) return false;
+    if (saved.url && href && saved.url !== href) return false;
+
+    var restored = 0;
+    function attempt(tries) {
+      var current = editorList(d);
+      var matched = 0;
+      saved.editors.forEach(function (s) {
+        if (!s.value) return;
+        for (var i = 0; i < current.length; i += 1) {
+          var el = current[i];
+          if (editorTag(el) !== s.tag) continue;
+          var ph = String(el.getAttribute && el.getAttribute('placeholder') || '');
+          if (ph !== (s.placeholder || '')) continue;
+          if (editorValue(el)) continue;
+          if (setValue(el, s.value)) { matched += 1; restored += 1; }
+          break;
+        }
+      });
+      if (matched === 0 && tries < 40) {
+        setTimeout(function () { attempt(tries + 1); }, 100);
+        return;
+      }
+      if (matched && view && typeof view.scrollTo === 'function') {
+        try { view.scrollTo(0, saved.scrollY || 0); } catch (e) { /* ignore */ }
+      }
+      if (restored && view) {
+        var first = editorList(d)[0];
+        if (first && typeof first.focus === 'function') { try { first.focus(); } catch (e) { /* ignore */ } }
+      }
+    }
+    attempt(0);
+    return true;
+  }
+
+  /**
+   * Final guarantee: a page reload discards any upload state the site keeps
+   * in memory, on every AI site, without site-specific selectors.
+   */
+  function hardReset(file, doc) {
+    var d = doc || (typeof document !== 'undefined' ? document : null);
+    captureComposer(d, file);
+    var view = d && d.defaultView;
+    try {
+      if (view && view.location && typeof view.location.reload === 'function') {
+        view.location.reload();
+      } else if (typeof location !== 'undefined' && typeof location.reload === 'function') {
+        location.reload();
+      } else {
+        return false;
+      }
+    } catch (e) { return false; }
+    return true;
+  }
+
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', function () { restoreComposer(document); });
+    } else {
+      setTimeout(function () { restoreComposer(document); }, 0);
+    }
   }
 
   /**
@@ -231,15 +382,36 @@
     } catch (e) { /* ignore */ }
 
     inputs.forEach(function (inp) { fireChange(inp, d); removed = true; });
-    if (removeVisibleChip(file, d)) removed = true;
-    // 即使站点的 X 点击没生效，也要保证附件从当前页面消失。
-    forceRemoveStaleChip(file, d, 240);
+    var clicked = removeVisibleChip(file, d);
+    if (clicked) removed = true;
+
+    // Give the site's own handler a moment to update, then verify. If anything
+    // is left — or if we never saw a real X click — reset the page: that is the
+    // only site-independent way to clear its in-memory state as well.
+    setTimeout(function () {
+      var stale = findChips(file, d);
+      if (stale.length) {
+        deleteStaleChips(file, d);
+        hardReset(file, d);
+        return;
+      }
+      var stillHasFile = inputs.some(function (inp) {
+        return Array.prototype.slice.call(inp.files || []).some(function (f) { return sameFile(f, file); });
+      });
+      if (stillHasFile || !clicked) hardReset(file, d);
+    }, 320);
+
     return removed;
   }
 
   return {
     sameFile: sameFile,
     isRemoveControl: isRemoveControl,
-    removeAttachment: removeAttachment
+    removeAttachment: removeAttachment,
+    captureComposer: captureComposer,
+    restoreComposer: restoreComposer,
+    hardReset: hardReset,
+    deleteStaleChips: deleteStaleChips,
+    RESET_KEY: RESET_KEY
   };
 });
