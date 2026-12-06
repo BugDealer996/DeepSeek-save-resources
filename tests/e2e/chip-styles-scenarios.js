@@ -68,7 +68,7 @@ async function main() {
     })`);
   }
 
-  for (const style of ['deepseek', 'chatgpt', 'gemini']) {
+  for (const style of ['deepseek', 'deepseek-hidden', 'chatgpt', 'gemini']) {
     await reset(style);
     const content = 'UNIQUE BASELINE for ' + style + ' chip style 2026';
     const name = 'ADS2003-TC2_cw_coverage.txt';

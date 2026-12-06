@@ -34,9 +34,14 @@
     return !!(a && b && a.name === b.name && a.size === b.size && a.lastModified === b.lastModified);
   }
 
+  function rectOf(el) {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+    try { return el.getBoundingClientRect(); } catch (e) { return null; }
+  }
+
   function visible(el) {
     if (!el || el.nodeType !== 1) return false;
-    var r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+    var r = rectOf(el);
     return !!r && r.width > 0 && r.height > 0;
   }
 
@@ -88,49 +93,56 @@
   }
 
   /**
-   * Walk up from a visible editor to the smallest container that also holds a
-   * send button / toolbar. This is derived from the EDITOR, never from the
-   * hidden file input — real sites put that input anywhere in the DOM.
+   * A bounded DOM container that may reasonably be the composer: visible,
+   * not the whole page, and short enough that sent-message history is excluded.
+   * We deliberately do NOT require a button here — real sites put the button
+   * in an editor row while the attachment chips sit in a sibling row above it.
    */
-  function composerFromEditor(editor) {
-    var node = editor;
-    var guard = 0;
-    var best = null;
-    var bestArea = Infinity;
-    while (node && guard++ < 12) {
-      node = node.parentNode || node.host;
-      if (!node || !node.querySelectorAll || node === document.body || node === document.documentElement) continue;
-      var r = node.getBoundingClientRect ? node.getBoundingClientRect() : null;
-      if (!r || r.height <= 0 || r.height > 460) continue;
-      var area = r.width * r.height;
-      if (area >= bestArea) continue;
-      if (node.querySelector && node.querySelector('button,[role="button"]')) {
-        best = node;
-        bestArea = area;
-      }
-    }
-    return best;
+  function boundedContainer(node) {
+    if (!node || node.nodeType !== 1 || !node.querySelectorAll) return null;
+    if (node === document.body || node === document.documentElement) return null;
+    var r = rectOf(node);
+    if (!r || r.width <= 0 || r.height <= 0 || r.height > 460 || r.width > 1100) return null;
+    return { node: node, area: r.width * r.height };
   }
 
-  /** Fallback only: the picker's own ancestor, when it happens to be the composer. */
-  function composerFromInput(input, meta) {
+  /**
+   * Every bounded ancestor of a visible editor, smallest first. Keeping the
+   * whole chain is the fix for the real DeepSeek layout: the smallest ancestor
+   * holds the textarea and send button, while the attachment chip lives in the
+   * next ancestor up. Picking only one of them made the remover give up.
+   */
+  function composerCandidatesFromEditor(editor) {
+    var out = [];
+    var seen = [];
+    var node = editor;
+    var guard = 0;
+    while (node && guard++ < 14) {
+      node = node.parentNode || node.host;
+      if (!node || seen.indexOf(node) >= 0) continue;
+      seen.push(node);
+      var info = boundedContainer(node);
+      if (info) out.push(info);
+    }
+    out.sort(function (a, b) { return a.area - b.area; });
+    return out.map(function (x) { return x.node; });
+  }
+
+  /** Same idea for the picker chain, used only as a secondary anchor. */
+  function composerCandidatesFromInput(input, meta) {
+    var out = [];
+    var seen = [];
     var node = input || (meta && meta.target);
     var guard = 0;
-    var best = null;
-    var bestArea = Infinity;
     while (node && guard++ < 16) {
       node = node.parentNode || node.host;
-      if (!node || !node.querySelectorAll || node === document.body || node === document.documentElement) continue;
-      var r = node.getBoundingClientRect ? node.getBoundingClientRect() : null;
-      if (!r || r.height <= 0 || r.height > 460) continue;
-      var area = r.width * r.height;
-      if (area >= bestArea) continue;
-      if (node.querySelector && node.querySelector('textarea,[contenteditable],[role="textbox"],button,[role="button"]')) {
-        best = node;
-        bestArea = area;
-      }
+      if (!node || seen.indexOf(node) >= 0) continue;
+      seen.push(node);
+      var info = boundedContainer(node);
+      if (info) out.push(info);
     }
-    return best;
+    out.sort(function (a, b) { return a.area - b.area; });
+    return out.map(function (x) { return x.node; });
   }
 
   function collectRoots(input, meta) {
@@ -141,13 +153,19 @@
       seen.push(r);
       out.push({ root: r, rank: rank });
     }
-    // Primary: derive the composer from the VISIBLE EDITOR. The hidden file
-    // input lives elsewhere on real sites and cannot be trusted as an anchor.
+    // Primary: derive bounded composer candidates from the VISIBLE EDITOR.
+    // The hidden file input lives elsewhere on real sites and cannot be
+    // trusted as an anchor. We keep the full bounded ancestor chain because
+    // the chip row and the editor row are usually siblings.
     findEditors().forEach(function (editor) {
-      push(composerFromEditor(editor), 0);
+      composerCandidatesFromEditor(editor).forEach(function (node, i) {
+        push(node, i);
+      });
     });
-    // Secondary: the input's own chain, in case it really is the composer.
-    push(composerFromInput(input, meta), 1);
+    // Secondary: the input's own bounded chain, in case it really is helpful.
+    composerCandidatesFromInput(input, meta).forEach(function (node, i) {
+      push(node, 30 + i);
+    });
     // Nested shadow roots inside every chosen composer.
     var queue = out.map(function (e) { return e.root; });
     var guard = 0;
@@ -218,14 +236,18 @@
   }
 
   function maybeControl(el) {
-    if (!visible(el)) return false;
-    var r = el.getBoundingClientRect();
-    if (r.width > 64 || r.height > 64) return false;
     var label = labelOf(el);
     // Hard exclusion: these are the buttons that opened the preview panel.
     if (OPEN_HINT.test(label)) return false;
-    if (DELETE_HINT.test(label)) return true;
     var text = (el.textContent || '').trim();
+    var r = rectOf(el);
+    if (!r || r.width <= 0 || r.height <= 0) {
+      // CSS-hidden X controls are common. Only consider them when they already
+      // carry an explicit delete label — never guess from a hidden generic div.
+      return DELETE_HINT.test(label) || X_TEXT.test(text);
+    }
+    if (r.width > 64 || r.height > 64) return false;
+    if (DELETE_HINT.test(label)) return true;
     if (X_TEXT.test(text)) return true;
     var tag = (el.tagName || '').toLowerCase();
     if (tag === 'svg' || tag === 'path') return true;
@@ -235,16 +257,19 @@
   }
 
   function controlScore(el, chip) {
-    if (!visible(el) || el === chip) return 0;
+    if (el === chip) return 0;
     var label = labelOf(el);
     if (OPEN_HINT.test(label)) return -1;
+    var text = (el.textContent || '').trim();
     var cr = chip.getBoundingClientRect();
-    var r = el.getBoundingClientRect();
+    var r = rectOf(el);
+    if (!r || r.width <= 0 || r.height <= 0) {
+      return (DELETE_HINT.test(label) || X_TEXT.test(text)) ? 120 : 0;
+    }
     var area = r.width * r.height;
     if (!area) return 0;
     var score = 0;
     if (DELETE_HINT.test(label)) score += 100;
-    var text = (el.textContent || '').trim();
     if (X_TEXT.test(text)) score += 45;
     else if (!text) score += 12;
     var tag = (el.tagName || '').toLowerCase();
@@ -296,19 +321,45 @@
   }
 
   function findChips(files, roots) {
-    var scope = roots && roots.length && roots[0].root
-      ? roots
-      : [{ root: document, rank: 3 }];
     var out = [];
-    findTargets(files, scope).forEach(function (t) {
+    if (!roots || !roots.length) return out;
+    findTargets(files, roots).forEach(function (t) {
       if (out.indexOf(t.chip) < 0) out.push(t.chip);
     });
     return out;
   }
 
+  /** Reveal a CSS-hidden delete control only for this one gesture. */
+  function revealHidden(el) {
+    if (visible(el) || !el || !el.style) return null;
+    var s = el.style;
+    var saved = {
+      display: s.display, visibility: s.visibility, opacity: s.opacity,
+      pointerEvents: s.pointerEvents
+    };
+    try {
+      s.display = 'inline-flex';
+      s.visibility = 'visible';
+      s.opacity = '1';
+      s.pointerEvents = 'auto';
+    } catch (e) { /* ignore */ }
+    return function restore() {
+      try {
+        s.display = saved.display;
+        s.visibility = saved.visibility;
+        s.opacity = saved.opacity;
+        s.pointerEvents = saved.pointerEvents;
+      } catch (e) { /* ignore */ }
+    };
+  }
+
   /** One gesture only. No hover/move: those repaint the page. */
   function fireGesture(el) {
-    if (!visible(el)) return false;
+    var restore = revealHidden(el);
+    if (!visible(el)) {
+      if (restore) restore();
+      return false;
+    }
     var r = el.getBoundingClientRect();
     var base = {
       bubbles: true, cancelable: true, composed: true, view: window,
@@ -323,6 +374,7 @@
     if (window.PointerEvent) fire(PointerEvent, 'pointerup', { buttons: 0 });
     fire(MouseEvent, 'mouseup', { buttons: 0 });
     fire(MouseEvent, 'click', { buttons: 0, detail: 1 });
+    if (restore) restore();
     return true;
   }
 

@@ -3,9 +3,14 @@
 <body>
 <h3>DSR Blackbox Harness</h3>
 <div id="composerBox" style="border:1px solid #bbb;padding:8px;width:520px">
+  <!-- Real sites put attachments in a row ABOVE the editor row. The old
+       remover picked only the editor row (smallest ancestor with a button)
+       and never saw the chip. Keeping them as siblings reproduces it. -->
   <div id="attachments"></div>
-  <textarea id="composer" rows="2" cols="50">1+1等于几</textarea>
-  <button id="send">send</button>
+  <div id="editorRow" style="display:flex;align-items:center;gap:8px">
+    <textarea id="composer" rows="2" cols="50">1+1等于几</textarea>
+    <button id="send">send</button>
+  </div>
   <input type="file" id="plainFile" multiple>
 </div>
 <!-- Real sites hide the file input OUTSIDE the composer. This switch lets a
@@ -86,7 +91,7 @@ window.chrome = {
 };
 
 // ---- 2. site simulation: record what actually reaches the page ----
-// __chipStyle: plain | deepseek | chatgpt | gemini
+// __chipStyle: plain | deepseek | deepseek-hidden | chatgpt | gemini
 // Each style mimics a REAL attachment chip: different close control, different
 // event binding, and (for gemini) a shadow root. The remover must be generic.
 window.__site = { arrivals: [], sends: [], fetchBodies: [], removed: [], chipKeys: {} };
@@ -111,6 +116,15 @@ function addChip(file){
     control.className = 'ds-close-icon';
     control.innerHTML = svg;
     control.style.cssText = 'cursor:pointer;width:18px;height:18px;margin-left:auto;';
+    eventType = 'mousedown';
+  } else if (style === 'deepseek-hidden') {
+    // Real DeepSeek keeps the X in the DOM but CSS-hidden until hover.
+    name.textContent = file.name.slice(0, 12) + (file.name.length > 12 ? '…' : '');
+    control = document.createElement('button');
+    control.type = 'button';
+    control.setAttribute('aria-label', 'Remove ' + file.name);
+    control.innerHTML = svg;
+    control.style.cssText = 'display:none;width:18px;height:18px;margin-left:auto;';
     eventType = 'mousedown';
   } else if (style === 'chatgpt') {
     name.textContent = file.name;
