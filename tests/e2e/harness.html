@@ -2,9 +2,12 @@
 <html><head><meta charset="utf-8"><title>DSR Blackbox Harness</title></head>
 <body>
 <h3>DSR Blackbox Harness</h3>
-<textarea id="composer" rows="2" cols="50">1+1等于几</textarea>
-<button id="send">send</button>
-<input type="file" id="plainFile" multiple>
+<div id="composerBox" style="border:1px solid #bbb;padding:8px;width:520px">
+  <div id="attachments"></div>
+  <textarea id="composer" rows="2" cols="50">1+1等于几</textarea>
+  <button id="send">send</button>
+  <input type="file" id="plainFile" multiple>
+</div>
 <div id="shadowHost"></div>
 <script>
 // ---- 1. mock chrome API + in-memory background ----
@@ -64,11 +67,35 @@ window.chrome = {
 };
 
 // ---- 2. site simulation: record what actually reaches the page ----
-window.__site = { arrivals: [], sends: [], fetchBodies: [] };
+window.__site = { arrivals: [], sends: [], fetchBodies: [], removed: [], chipKeys: {} };
+function addChip(file){
+  var key = file.name + '|' + file.size + '|' + file.lastModified;
+  if (window.__site.chipKeys[key]) return;
+  window.__site.chipKeys[key] = true;
+  var chip = document.createElement('div');
+  chip.className = 'attachment-chip';
+  chip.setAttribute('data-name', file.name);
+  var name = document.createElement('span');
+  name.textContent = file.name;
+  var btn = document.createElement('button');
+  btn.type = 'button';
+  btn.setAttribute('aria-label', 'remove ' + file.name);
+  btn.textContent = '×';
+  btn.addEventListener('click', function(){
+    if (chip.parentNode) chip.parentNode.removeChild(chip);
+    window.__site.removed.push(file.name);
+    delete window.__site.chipKeys[key];
+  });
+  chip.appendChild(name);
+  chip.appendChild(btn);
+  document.getElementById('attachments').appendChild(chip);
+}
 function recordArrivals(el, label){
   ['input','change'].forEach(function(t){
     el.addEventListener(t, function(e){
-      window.__site.arrivals.push({ label:label, type:t, names:Array.prototype.map.call(e.target.files||[],function(f){return f.name;}) });
+      var files = Array.prototype.slice.call(e.target.files || []);
+      window.__site.arrivals.push({ label:label, type:t, names:files.map(function(f){return f.name;}) });
+      files.forEach(addChip);
     });
   });
 }

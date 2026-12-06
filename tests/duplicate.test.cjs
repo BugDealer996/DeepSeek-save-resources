@@ -111,7 +111,7 @@ test('same PDF text with a different hash is caught by fingerprint similarity', 
     hash: 'pdf-first', text: pdf, scope: SCOPE, siteId: 'deepseek', kind: 'file'
   });
   const r = await bg.send('FIND_DUPLICATE', {
-    hash: 'pdf-second', text: pdf, scope: SCOPE
+    hash: 'pdf-second', text: pdf, scope: SCOPE, kind: 'file'
   });
   assert.equal(r.hit, true);
   assert.ok(r.score >= 0.9, 'score=' + r.score);

@@ -357,39 +357,162 @@
     return 'fk:' + (file && file.name || '') + '|' + (file && file.size || 0) + '|' + (file && file.lastModified || 0);
   }
 
+  /**
+   * Content probe for ≥90% similarity. Reads at most 8 KB, strips whitespace
+   * and punctuation, and keeps only a short derived string. It is fast enough
+   * to run after the site has already accepted the file, and no original
+   * document is stored — only this normalised sample is used for matching.
+   */
+  async function fileProbe(file) {
+    const key = fileKey(file);
+    try {
+      var length = Math.min(file.size || 0, 8192);
+      if (!length) return { key: key, text: '' };
+      var buffer = await file.slice(0, length).arrayBuffer();
+      var raw = new TextDecoder().decode(buffer);
+      var normalized = raw
+        .replace(/[\s.,;:!?，。；：！？、“”‘’()（）\[\]{}<>《》\-—_]/g, '')
+        .toLowerCase()
+        .slice(0, 1600);
+      return { key: key, text: normalized };
+    } catch (e) {
+      return { key: key, text: '' };
+    }
+  }
+
   function sameFile(a, b) {
     return !!(a && b && a.name === b.name && a.size === b.size && a.lastModified === b.lastModified);
   }
 
   /**
-   * Cancel = act as if the file was never picked. We only touch the specific
-   * file input that produced this batch: clear its value and fire a native
-   * change so the site's own handler drops the attachment. The typed message
-   * and any other attachments are never touched, and the page is never
-   * reloaded. Best effort by design — if a site ignores it, the file simply
-   * stays, which is still safer than breaking the whole upload.
+   * Cancel must remove the ATTACHMENT CHIP the site already created. Clearing
+   * the hidden <input> alone never does that on React apps: the site copied the
+   * File into its own state the moment the native change event fired. So we
+   * click the chip's own remove button (the site's supported UI path), then
+   * reset the hidden input WITHOUT re-dispatching a change — that would clear
+   * every other attachment as well. Only if no chip remove control is found do
+   * we fall back to the old empty-change approach. No reload, no text touched.
    */
-  function removePickedFiles(input, picked) {
-    if (!input) return;
-    try {
-      var current = Array.prototype.slice.call(input.files || []);
-      // If the picker now holds other files too, leave everything alone rather
-      // than risk wiping files the user did not ask to remove.
-      var onlyPicked = current.length > 0 && current.every(function (f) {
-        return picked.some(function (p) { return sameFile(f, p); });
-      });
-      if (!onlyPicked) return;
-      input.value = '';
-      var ev = new Event('change', { bubbles: true, composed: true });
-      input.dispatchEvent(ev);
-      var iev = new Event('input', { bubbles: true, composed: true });
-      input.dispatchEvent(iev);
-    } catch (e) { /* never let cleanup break the page */ }
+  function isVisibleElement(el) {
+    if (!el || el.nodeType !== 1) return false;
+    var r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+    return !!r && r.width > 0 && r.height > 0;
   }
 
-  function recordFileBaseline(base, file, key) {
+  function allElements(scope) {
+    try { return Array.prototype.slice.call(scope.querySelectorAll('*')); }
+    catch (e) { return []; }
+  }
+
+  function composerScope(input, meta) {
+    var chain = [];
+    var node = input || (meta && meta.target);
+    var guard = 0;
+    while (node && guard++ < 14) {
+      chain.push(node);
+      node = node.parentNode || node.host;
+    }
+    var best = null;
+    var bestHeight = Infinity;
+    chain.forEach(function (el) {
+      if (!el || el === document || el === document.body || el === document.documentElement) return;
+      if (!el.querySelector) return;
+      var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      if (!r || r.height <= 0 || r.height > 420 || r.height >= bestHeight) return;
+      var editor = el.querySelector('textarea,[contenteditable="true"],[contenteditable="plaintext-only"]');
+      var button = el.querySelector('button,[role="button"]');
+      if (editor || button) { best = el; bestHeight = r.height; }
+    });
+    return best;
+  }
+
+  function searchScopes(input, meta) {
+    var scopes = [];
+    function push(s) { if (s && scopes.indexOf(s) < 0) scopes.push(s); }
+    push(composerScope(input, meta));
+    if (input && input.getRootNode) push(input.getRootNode());
+    push(document);
+    return scopes;
+  }
+
+  function looksLikeRemove(button) {
+    if (!isVisibleElement(button)) return false;
+    var label = [
+      button.getAttribute('aria-label'), button.getAttribute('title'),
+      button.getAttribute('data-testid'), button.className
+    ].join(' ').toLowerCase();
+    if (/remove|delete|close|clear|删除|移除|取消/.test(label)) return true;
+    var text = (button.textContent || '').trim();
+    return text === '' || /^[×x✕✖]$/i.test(text);
+  }
+
+  function clickRemoveControl(chip) {
+    var parents = [chip, chip.parentElement, chip.parentElement && chip.parentElement.parentElement];
+    var selectors = [
+      '[aria-label*="remove" i],[aria-label*="delete" i],[aria-label*="close" i],[aria-label*="删除" i],[aria-label*="移除" i]',
+      '[title*="remove" i],[title*="delete" i],[title*="close" i],[title*="删除" i]',
+      '[data-testid*="remove" i],[data-testid*="delete" i],[class*="remove" i],[class*="close" i],[class*="delete" i]',
+      'button,[role="button"]'
+    ];
+    for (var p = 0; p < parents.length; p++) {
+      var parent = parents[p];
+      if (!parent || !parent.querySelectorAll) continue;
+      for (var s = 0; s < selectors.length; s++) {
+        var buttons = Array.prototype.slice.call(parent.querySelectorAll(selectors[s]));
+        for (var i = 0; i < buttons.length; i++) {
+          if (!looksLikeRemove(buttons[i])) continue;
+          // Never click the chip itself / its file-name label: some sites open
+          // a preview there. Only explicit remove controls are clicked.
+          try { buttons[i].click(); return true; } catch (e) { /* try next */ }
+        }
+      }
+    }
+    return false;
+  }
+
+  function removeAttachment(input, file, meta) {
+    var name = file && file.name;
+    var removed = false;
+    if (name) {
+      var candidates = [];
+      searchScopes(input, meta).forEach(function (scope, rank) {
+        allElements(scope).forEach(function (el) {
+          if (!isVisibleElement(el)) return;
+          var text = (el.textContent || '').trim();
+          if (!text || text.indexOf(name) < 0) return;
+          // Chips are small; skip whole message bubbles/containers.
+          if (text.length > name.length + 80) return;
+          candidates.push({ el: el, rank: rank, len: text.length });
+        });
+      });
+      // Always prefer the composer over an already-sent chat bubble.
+      candidates.sort(function (a, b) {
+        return a.rank - b.rank || a.len - b.len;
+      });
+      for (var i = 0; i < candidates.length && !removed; i++) {
+        removed = clickRemoveControl(candidates[i].el);
+      }
+    }
+    try {
+      if (input) {
+        var current = Array.prototype.slice.call(input.files || []);
+        if (current.length && current.every(function (f) { return sameFile(f, file); })) {
+          input.value = '';
+          // A successful chip click already updated site state. Dispatching an
+          // empty change here would make some sites drop ALL other attachments.
+          if (!removed) {
+            input.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+            input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          }
+        }
+      }
+    } catch (e) { /* cleanup must never break the page */ }
+    return removed;
+  }
+
+  function recordFileBaseline(base, file, key, sample) {
     sendToBg({
-      type: 'RECORD_SEEN', scope: base.scope, hash: key, text: (file && file.name) || '',
+      type: 'RECORD_SEEN', scope: base.scope, hash: key, text: sample || (file && file.name) || '',
       siteId: base.siteId, siteName: base.siteName,
       conversationId: base.conversationId, kind: 'file', fileName: (file && file.name) || ''
     });
@@ -414,52 +537,64 @@
       if (now0 - at > UPLOAD_DEDUPE_MS) recentUploads.delete(k);
     });
 
+    const hits = [];
     for (const file of picked) {
-      const key = fileKey(file);
       // Only collapse events from the SAME picker action (input+change and
       // framework re-dispatch within 1.5s). A genuine second upload later must
       // still reach the duplicate check and open the dialog.
-      const last = recentUploads.get(key);
+      const metaKey = fileKey(file);
+      const last = recentUploads.get(metaKey);
       if (last && Date.now() - last < UPLOAD_DEDUPE_MS) continue;
-      recentUploads.set(key, Date.now());
+      recentUploads.set(metaKey, Date.now());
 
+      // The metadata key handles an exact re-pick instantly; the small content
+      // probe handles renamed / lightly edited copies (≥90% similar).
+      const probe = await fileProbe(file);
       let dup;
       try {
         dup = await sendToBg({
-          type: 'FIND_DUPLICATE', scope: base.scope, text: '', hash: key, kind: 'file'
+          type: 'FIND_DUPLICATE', scope: base.scope, text: probe.text, hash: probe.key, kind: 'file'
         });
       } catch (e) { dup = null; }
 
       if (!dup || !dup.ok || !dup.hit) {
-        recordFileBaseline(base, file, key);
+        recordFileBaseline(base, file, probe.key, probe.text);
         continue;
       }
+      hits.push({ file: file, dup: dup, probe: probe });
+    }
+    if (!hits.length) return;
 
-      const decision = await askDuplicate({
-        kind: 'file',
-        title: T('hitTitleFile'),
-        desc: T('uploadDesc'),
-        preview: (dup.entry && dup.entry.preview) || (dup.entry && dup.entry.prompt) || file.name,
-        primaryText: T('btnUploadContinue'),
-        primaryAction: 'continue',
-        ghostText: T('btnUploadCancel'),
-        ghostAction: 'cancel',
-        score: dup.exact ? 1 : (dup.score || 0),
-        exact: !!dup.exact,
-        fileName: file.name
-      });
+    // One picker action = one decision, even when several picked files are
+    // duplicates. Otherwise a 2-file upload fires 2 dialogs and the second
+    // one is auto-answered by the dialog guard.
+    const first = hits[0];
+    const decision = await askDuplicate({
+      kind: 'file',
+      title: T('hitTitleFile'),
+      desc: hits.length > 1 ? T('uploadDesc') + ' (' + hits.length + ')' : T('uploadDesc'),
+      preview: (first.dup.entry && first.dup.entry.preview) ||
+               (first.dup.entry && first.dup.entry.prompt) || first.file.name,
+      primaryText: T('btnUploadContinue'),
+      primaryAction: 'continue',
+      ghostText: T('btnUploadCancel'),
+      ghostAction: 'cancel',
+      score: first.dup.exact ? 1 : (first.dup.score || 0),
+      exact: !!first.dup.exact,
+      fileName: hits.map(function (h) { return h.file.name; }).join(', ')
+    });
 
+    for (const hit of hits) {
       rememberDecision({
         scope: base.scope, siteId: base.siteId, siteName: base.siteName,
         conversationId: base.conversationId, kind: 'file', decision: decision,
-        score: dup.exact ? 1 : (dup.score || 0), fileName: file.name,
-        text: file.name, tokens: 0
+        score: hit.dup.exact ? 1 : (hit.dup.score || 0), fileName: hit.file.name,
+        text: hit.file.name, tokens: 0
       });
-
       if (decision === 'cancel') {
-        removePickedFiles(input, picked);
+        removeAttachment(input, hit.file, meta);
       } else {
-        recordFileBaseline(base, file, key);
+        recordFileBaseline(base, hit.file, hit.probe.key, hit.probe.text);
       }
     }
   }

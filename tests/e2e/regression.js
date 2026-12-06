@@ -21,6 +21,8 @@ function record(id, name, pass, data) { results.push({ id, name, pass, data }); 
   const reset = () => c.eval(`(function(){
     window.__bg.seen=[]; window.__bg.decisions=[]; window.__bg.hits=0;
     window.__site.arrivals=[]; window.__site.sends=[];
+    window.__site.removed=[]; window.__site.chipKeys={};
+    document.getElementById('attachments').innerHTML='';
     window.__dialog.log=[]; window.__dialog.lastResolved=null;
     if(window.__memo) window.__memo.clear();
     var ov=document.querySelector('.dsr-overlay'); if(ov) ov.remove();
@@ -49,6 +51,9 @@ function record(id, name, pass, data) { results.push({ id, name, pass, data }); 
     resolved: window.__dialog.lastResolved,
     decisions: window.__bg.decisions.map(function(d){return d.kind+':'+d.decision;}),
     seen: window.__bg.seen.length,
+    chips: Array.prototype.map.call(document.querySelectorAll('.attachment-chip'), function(c){return c.getAttribute('data-name');}),
+    removed: window.__site.removed.slice(),
+    text: document.getElementById('composer').value,
     overlay: !!document.querySelector('.dsr-overlay')
   })`);
 
@@ -85,9 +90,12 @@ function record(id, name, pass, data) { results.push({ id, name, pass, data }); 
   const clicked3 = await clickBtn('ghost'); // cancel upload
   await sleep(500);
   const s3 = await snap();
-  record('R3', 'duplicate + cancel: ONE dialog, decision=cancel, no repeat',
-    clicked3 && s3.dialogs === 1 && s3.resolved === 'cancel' && s3.decisions.some(d => d === 'file:cancel'),
-    { clicked: clicked3, dialogs: s3.dialogs, resolved: s3.resolved, decisions: s3.decisions });
+  record('R3', 'duplicate + cancel: dialog once, chip removed, text untouched',
+    clicked3 && s3.dialogs === 1 && s3.resolved === 'cancel' &&
+    s3.decisions.some(d => d === 'file:cancel') &&
+    s3.chips.indexOf('cancelme.txt') < 0 && s3.removed.indexOf('cancelme.txt') >= 0 &&
+    s3.text === '1+1等于几',
+    { clicked: clicked3, dialogs: s3.dialogs, resolved: s3.resolved, decisions: s3.decisions, chips: s3.chips, removed: s3.removed, text: s3.text });
 
   // --- Scenario 4: re-dispatched events (framework) do not re-open dialog ---
   await reset();
@@ -121,6 +129,23 @@ function record(id, name, pass, data) { results.push({ id, name, pass, data }); 
   record('R5', 'dirty conversation: reworded arithmetic caught, different ones not',
     ar.same >= 0.9 && ar.diff < 0.9 && ar.op < 0.9,
     ar);
+
+  // --- Scenario 6: cancel removes only the duplicate chip, other attachments stay ---
+  await reset();
+  await pick('onlydup.txt', 500, 555);
+  await sleep(1700);
+  await c.eval(`(function(){
+    var f=new File(['keep'],'keepme.txt',{type:'text/plain',lastModified:666});
+    window.addChip(f);
+  })()`);
+  await pick('onlydup.txt', 500, 555);
+  const clicked6 = await clickBtn('ghost');
+  await sleep(400);
+  const s6 = await snap();
+  record('R6', 'cancel removes only duplicate chip, keeps other attachment',
+    clicked6 && s6.chips.indexOf('onlydup.txt') < 0 &&
+    s6.chips.indexOf('keepme.txt') >= 0 && s6.text === '1+1等于几',
+    { clicked: clicked6, chips: s6.chips, removed: s6.removed, text: s6.text });
 
   console.log('\nRESULT', results.filter(r => r.pass).length + '/' + results.length);
   const failed = results.filter(r => !r.pass);

@@ -9,7 +9,7 @@
     heroDesc:'在任意 AI 聊天页，同一个 AI 同一对话里重复发送文本或上传相似文件时，AI Save Resources 会先拦一下，问你要不要继续。全部判断都在浏览器本地完成。',
     heroDownload:'下载插件 ZIP', heroGh:'查看源码', heroNote:'无需账号 · 无需密钥 · 不会跨 AI 混用记录',
     cardTitle:'重复拦截工作台', cardModel:'LOCAL GUARD', again:'再次发送', scanning:'本地相似度检测',
-    modalTitle:'这个问题你刚才问过', modalDesc:'消息还没发出去。继续发送，还是取消？', modalContinue:'继续发送', modalCancel:'取消发送',
+    modalTitle:'这个问题你刚才问过', modalDesc:'消息还没发出去。继续发送，还是停止？', modalContinue:'继续发送', modalCancel:'停止发送',
     cardFoot:'仅当前 AI 当前对话生效 · 零上传',
     st1:'网络请求', st2:'上传内容', st3:'本地运行',
     fk:'WHY IT WORKS', ft:'四层设计，省得明明白白', fd:'不请求任何服务，所有判断都在浏览器本地完成。重复先问，不误伤别的 AI。',
