@@ -22,6 +22,7 @@ nav .wrap{display:flex;align-items:center;justify-content:space-between;height:6
 .nav-links a{color:var(--gray);font-size:13px;transition:color .2s}
 .nav-links a:hover{color:var(--blue)}
 .btn-nav{background:var(--blue)!important;color:#fff!important;padding:9px 17px;border-radius:10px;font-weight:650;display:inline-flex;align-items:center;gap:6px}
+.btn-nav svg{width:15px;height:15px;flex:none;display:block}
 .btn-nav:hover{background:var(--blue-deep)!important;transform:translateY(-1px)}
 @media(max-width:760px){.nav-links a:not(.btn-nav){display:none}}
 .hero{position:relative;overflow:hidden;padding:92px 0 84px}
