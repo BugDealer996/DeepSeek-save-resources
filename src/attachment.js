@@ -158,6 +158,32 @@
     return false;
   }
 
+  /**
+   * Last resort: if the X click did not make the site remove its chip,
+   * delete the still-visible chip element from the page directly.
+   * This guarantees the attachment disappears visually; it cannot undo any
+   * upload the site already made to its own server.
+   */
+  function forceRemoveStaleChip(file, doc, delay) {
+    var keys = nameKeys(file);
+    if (!keys.length || !doc || typeof doc.querySelectorAll !== 'function') return;
+    setTimeout(function () {
+      try {
+        var all = Array.prototype.slice.call(doc.querySelectorAll('body *'));
+        all.forEach(function (el) {
+          if (isOurModal(el) || !matchesName(el.textContent, keys)) return;
+          if (el.isConnected === false) return;
+          var r = null;
+          try { r = el.getBoundingClientRect ? el.getBoundingClientRect() : null; } catch (e) { /* ignore */ }
+          if (r && (r.width > 520 || r.height > 100)) return;
+          if (el.parentNode && typeof el.parentNode.removeChild === 'function') {
+            el.parentNode.removeChild(el);
+          }
+        });
+      } catch (e) { /* ignore */ }
+    }, delay || 240);
+  }
+
   /** Click the X on a visible attachment chip whose text includes the filename. */
   function removeVisibleChip(file, doc) {
     var keys = nameKeys(file);
@@ -206,6 +232,8 @@
 
     inputs.forEach(function (inp) { fireChange(inp, d); removed = true; });
     if (removeVisibleChip(file, d)) removed = true;
+    // 即使站点的 X 点击没生效，也要保证附件从当前页面消失。
+    forceRemoveStaleChip(file, d, 240);
     return removed;
   }
 

@@ -49,6 +49,12 @@ class El {
   click() { this.clicked += 1; return true; }
   dispatchEvent(e) { this.events.push(e); return true; }
   getBoundingClientRect() { return this.rect; }
+  removeChild(c) {
+    const i = this.children.indexOf(c);
+    if (i >= 0) this.children.splice(i, 1);
+    c.parentNode = null;
+    return c;
+  }
 }
 
 function makeDoc(file, withModal) {
@@ -177,5 +183,34 @@ test('clicks an unlabelled X at the chip right edge when the filename is truncat
   assert.equal(removed, true);
   assert.ok(clickedAt && clickedAt.x >= 180 && clickedAt.x <= 200, 'clicked near chip right edge');
   assert.equal(xButton.events.filter(e => e.type === 'click').length, 1);
+  assert.equal(input.value, '');
+});
+
+test('force removes the stale chip if no X click takes effect', async () => {
+  class FakeEvent { constructor(type, init) { this.type = type; this.init = init || {}; } }
+  const file = { name: 'AIP402TC_Coursework_v2.txt', size: 15800 };
+  const input = new El({ tagName: 'INPUT', type: 'file', files: [file] });
+  const chip = new El({ tagName: 'DIV', textContent: 'AIP402TC_Coursewo... 15.42KB' });
+  const body = new El({ tagName: 'BODY', children: [input, chip] });
+  const doc = {
+    body,
+    defaultView: { Event: FakeEvent, MouseEvent: FakeEvent },
+    elementFromPoint() { return null; },
+    querySelectorAll(sel) {
+      if (sel === 'input[type="file"]') return [input];
+      if (sel === 'body *') {
+        const out = [];
+        function walk(n) { n.children.forEach(c => { out.push(c); walk(c); }); }
+        walk(body);
+        return out;
+      }
+      return [];
+    }
+  };
+
+  ATT.removeAttachment(file, input, doc);
+  await new Promise(resolve => setTimeout(resolve, 320));
+
+  assert.equal(body.children.indexOf(chip), -1, 'stale chip must be removed from the page');
   assert.equal(input.value, '');
 });
