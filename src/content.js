@@ -12,6 +12,7 @@
   const SITES = window.DSR_SITES;
   const PARSER = window.AITidyFileParser;
   const GATE = window.DSR_UPLOAD_GATE;
+  const DIALOG = window.DSR_CONFIRM_DIALOG;
   const LANG = (window.DSR_I18N && window.DSR_I18N.lang) || 'en';
 
   let settings = {
@@ -19,11 +20,7 @@
     keepRecent: 2, compressRatio: 0.25
   };
   let seenCount = 0;
-  let modalOpen = false;
   const allowed = new Map();
-  // Files observed on this page since the last send, parsed to text.
-  // They are checked together with the prompt when the user sends.
-  let pendingFiles = [];
 
   function ctx() {
     const url = location.href;
@@ -156,72 +153,8 @@
 
   /** Returns the user's decision: 'continue' | 'cancel' | 'cache'. */
   function askDuplicate(info) {
-    return new Promise(function (resolve) {
-      if (modalOpen) { resolve('continue'); return; }
-      modalOpen = true;
-
-      const overlay = document.createElement('div');
-      overlay.id = 'dsr-cache-modal';
-      overlay.className = 'dsr-overlay';
-      overlay.innerHTML =
-        '<div class="dsr-card" role="dialog" aria-modal="true">' +
-          '<div class="dsr-icon"><svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">' +
-            '<path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></div>' +
-          '<h2 class="dsr-title"></h2>' +
-          '<p class="dsr-desc"></p>' +
-          '<div class="dsr-preview"><div class="dsr-preview-text"></div></div>' +
-          '<div class="dsr-actions"></div>' +
-        '</div>';
-
-      const title = info.kind === 'file' ? T('hitTitleFile') : (info.exact ? T('hitTitle') : T('hitTitleSimilar'));
-      overlay.querySelector('.dsr-title').textContent = title;
-
-      const desc = info.exact
-        ? T('hitDescExact')
-        : T('hitDescSimilar').replace('{score}', Math.round((info.score || 0) * 100) + '%');
-      overlay.querySelector('.dsr-desc').textContent = desc;
-
-      const preview = info.preview || '';
-      overlay.querySelector('.dsr-preview-text').textContent = preview.length > 180 ? preview.slice(0, 180) + '…' : preview;
-
-      const actions = overlay.querySelector('.dsr-actions');
-      const primary = document.createElement('button');
-      primary.className = 'dsr-btn dsr-btn-primary';
-      if (info.canUseCache) {
-        primary.textContent = T('btnUseCache');
-        primary.addEventListener('click', function () {
-          primary.classList.add('dsr-saved-btn');
-          primary.textContent = '✓ ' + T('savedToast');
-          const icon = overlay.querySelector('.dsr-icon');
-          if (icon) icon.classList.add('dsr-joy');
-          setTimeout(function () { close('cache'); }, 480);
-        });
-      } else {
-        primary.textContent = T('btnContinue');
-        primary.addEventListener('click', function () { close('continue'); });
-      }
-      const ghost = document.createElement('button');
-      ghost.className = 'dsr-btn dsr-btn-ghost';
-      ghost.textContent = info.canUseCache ? T('btnResend') : T('btnCancel');
-      ghost.addEventListener('click', function () { close('cancel'); });
-      actions.appendChild(primary);
-      actions.appendChild(ghost);
-
-      let settled = false;
-      function close(value) {
-        if (settled) return;
-        settled = true;
-        modalOpen = false;
-        overlay.classList.remove('dsr-in');
-        setTimeout(function () {
-          if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
-        }, 160);
-        resolve(value);
-      }
-      overlay.addEventListener('click', function (e) { if (e.target === overlay) close('cancel'); });
-      (document.body || document.documentElement).appendChild(overlay);
-      requestAnimationFrame(function () { overlay.classList.add('dsr-in'); });
-    });
+    if (!DIALOG || !DIALOG.ask) return Promise.resolve('continue');
+    return DIALOG.ask(info, T);
   }
 
   function rememberDecision(msg) {
@@ -263,7 +196,16 @@
       exact: !!info.exact,
       canUseCache: !!info.canUseCache && base.siteId === 'deepseek',
       preview: info.preview || (info.entry && info.entry.preview) || text.slice(0, 120),
-      hit: info.entry
+      hit: info.entry,
+      title: info.kind === 'file'
+        ? T('hitTitleFile')
+        : (info.exact ? T('hitTitle') : T('hitTitleSimilar')),
+      desc: info.exact
+        ? T('hitDescExact')
+        : T('hitDescSimilar').replace('{score}', Math.round((info.score || 0) * 100) + '%'),
+      saveFeedback: !!info.canUseCache && base.siteId === 'deepseek',
+      primaryText: info.canUseCache && base.siteId === 'deepseek' ? T('btnUseCache') : T('btnContinue'),
+      ghostText: info.canUseCache && base.siteId === 'deepseek' ? T('btnResend') : T('btnCancel')
     });
     window.postMessage({ __dsr: true, type: 'DSR_MODAL_OPEN', id: info.id }, '*');
     const decision = await askDuplicate(meta);
@@ -309,13 +251,10 @@
     }
 
     const base = ctx();
-    // 只把最近 10 分钟内上传的文件算作「本次随消息一起发送」，
-    // 避免整个页面生命周期里最早的附件污染后面的对话。
-    const now = Date.now();
-    pendingFiles = pendingFiles.filter(function (pf) { return now - pf.at < 10 * 60 * 1000; });
-
+    // Files are checked at upload time (before they enter the page).
+    // This send-time decision only handles the typed prompt.
     const prompt = getPrompt(body);
-    if ((SITES && !SITES.looksLikeChat()) || (!prompt && !pendingFiles.length)) {
+    if ((SITES && !SITES.looksLikeChat()) || !prompt) {
       window.postMessage(result, '*');
       return;
     }
@@ -346,21 +285,7 @@
       promptScore = duplicate.exact ? 1 : (duplicate.score || 0);
     }
 
-    // 文件在「发送」这一刻一起查重：只有 ≥90% 相似才命中。
-    // 上传阶段完全不拦截，所以不存在「继续没上传」「取消要点两次」。
-    let fileHit = null;
-    for (const pf of pendingFiles) {
-      if (isAllowed(pf.text)) continue;
-      const dup = await sendToBg({
-        type: 'FIND_DUPLICATE', scope: base.scope, text: pf.text, hash: pf.hash, kind: 'file'
-      });
-      if (dup.ok && dup.hit) {
-        fileHit = { pf: pf, entry: dup.entry, score: dup.exact ? 1 : (dup.score || 0), exact: !!dup.exact };
-        break;
-      }
-    }
-
-    const hasHit = !!(exactHit || similarHit || fileHit);
+    const hasHit = !!(exactHit || similarHit);
     if (!hasHit) {
       // 第一次发送要留下查重基线，否则第二次永远查不到第一次。
       if (prompt && hash) {
@@ -370,34 +295,19 @@
           conversationId: base.conversationId, kind: 'prompt'
         });
       }
-      recordFileBaselines(base, pendingFiles);
-      pendingFiles = [];
       window.postMessage(result, '*');
       return;
     }
 
-    // 一次发送只弹一个窗。文件命中优先展示，因为那是用户刚加进来的附件。
-    let info;
-    let decisionText;
-    if (fileHit) {
-      decisionText = fileHit.pf.text;
-      info = {
-        id: data.id, kind: 'file', entry: fileHit.entry,
-        score: fileHit.score, exact: fileHit.exact, canUseCache: false,
-        fileName: fileHit.pf.name,
-        preview: fileHit.entry.preview || fileHit.pf.name,
-        tokens: fileHit.entry.tokens || 0
-      };
-    } else {
-      const entry = exactHit || similarHit;
-      decisionText = prompt;
-      info = {
-        id: data.id, kind: 'prompt', entry: entry,
-        score: exactHit ? 1 : promptScore, exact: !!exactHit, canUseCache: !!exactHit,
-        preview: entry.preview || (entry.prompt || '').slice(0, 120),
-        tokens: entry.tokens || 0
-      };
-    }
+    // 一次发送只弹一个窗。
+    const entry = exactHit || similarHit;
+    const decisionText = prompt;
+    const info = {
+      id: data.id, kind: 'prompt', entry: entry,
+      score: exactHit ? 1 : promptScore, exact: !!exactHit, canUseCache: !!exactHit,
+      preview: entry.preview || (entry.prompt || '').slice(0, 120),
+      tokens: entry.tokens || 0
+    };
 
     const decision = await handleDuplicate(decisionText, info);
 
@@ -422,13 +332,11 @@
           conversationId: base.conversationId, kind: 'prompt'
         });
       }
-      recordFileBaselines(base, pendingFiles.filter(function (pf) { return !fileHit || pf !== fileHit.pf; }));
       // 双通道（fetch + XHR）短暂豁免，避免同一次发送弹两次。
       allow(decisionText);
       if (result.body) {
         try { allow(getPrompt(result.body)); } catch (e) { /* ignore */ }
       }
-      pendingFiles = [];
     }
 
     window.postMessage(result, '*');
@@ -437,30 +345,79 @@
     if (result.action === 'pass' && base.siteId === 'deepseek') result._cachePrompt = prompt;
   }
 
+  /** Parse one File into {name, text, hash}; never throws. */
+  function parseUpload(file) {
+    if (!PARSER || !PARSER.isSupported(file.name)) return Promise.resolve(null);
+    return PARSER.parseFile(file, {
+      workerSrc: chrome.runtime.getURL('vendor/pdf.worker.min.js')
+    }).then(function (parsed) {
+      const text = (parsed && parsed.text) || '';
+      if (!text.trim()) return null;
+      return sha256(text).then(function (hash) {
+        return { name: file.name, text: text, hash: hash };
+      }, function () {
+        return { name: file.name, text: text, hash: '' };
+      });
+    }).catch(function () { return null; });
+  }
+
   /**
-   * PASSIVELY observe uploaded files. We never block the site's event and
-   * never re-dispatch anything — the site receives the file normally.
-   * Parsed text is buffered and checked together with the prompt at send time.
+   * Upload-time decision (called by the gate while the site's event is held).
+   * Returns true to let the files through, false to cancel the upload.
    */
-  function observeFiles(files) {
-    if (!settings.enabled || !SITES || !SITES.looksLikeChat() || !PARSER) return;
-    if (!files || !files.length) return;
-    Array.prototype.forEach.call(files, function (file) {
-      if (!PARSER.isSupported(file.name)) return;
-      PARSER.parseFile(file, {
-        workerSrc: chrome.runtime.getURL('vendor/pdf.worker.min.js')
-      }).then(function (parsed) {
-        const text = (parsed && parsed.text) || '';
-        if (!text.trim()) return;
-        return sha256(text).then(function (hash) {
-          pendingFiles.push({ name: file.name, text: text, hash: hash, at: Date.now() });
-          if (pendingFiles.length > 12) pendingFiles = pendingFiles.slice(-12);
-        }, function () {
-          pendingFiles.push({ name: file.name, text: text, hash: '', at: Date.now() });
-          if (pendingFiles.length > 12) pendingFiles = pendingFiles.slice(-12);
-        });
-      }).catch(function () { /* 解析失败：文件照常上传，只是不参与查重 */ });
+  async function decideUpload(files) {
+    if (!settings.enabled || !SITES || !SITES.looksLikeChat() || !PARSER) return true;
+    if (!files || !files.length) return true;
+
+    const base = ctx();
+    const parsed = [];
+    for (const file of files) {
+      const pf = await parseUpload(file);
+      if (pf) parsed.push(pf);
+    }
+    if (!parsed.length) return true; // nothing parseable: let it through
+
+    // Oldest-first baseline: first upload of a file is remembered, the next
+    // one in the same AI + same chat is flagged.
+    let hit = null;
+    for (const pf of parsed) {
+      const dup = await sendToBg({
+        type: 'FIND_DUPLICATE', scope: base.scope, text: pf.text, hash: pf.hash, kind: 'file'
+      });
+      if (dup.ok && dup.hit) {
+        hit = { pf: pf, entry: dup.entry, score: dup.exact ? 1 : (dup.score || 0), exact: !!dup.exact };
+        break;
+      }
+    }
+
+    if (!hit) {
+      recordFileBaselines(base, parsed);
+      return true;
+    }
+
+    const names = parsed.map(function (p) { return p.name; }).join('、');
+    const decision = await askDuplicate({
+      kind: 'file',
+      title: T('hitTitleFile'),
+      desc: T('uploadDesc'),
+      preview: hit.entry.preview || names,
+      primaryText: T('btnUploadContinue'),
+      ghostText: T('btnUploadCancel'),
+      score: hit.score,
+      exact: hit.exact,
+      fileName: hit.pf.name
     });
+
+    rememberDecision({
+      scope: base.scope, siteId: base.siteId, siteName: base.siteName,
+      conversationId: base.conversationId, kind: 'file', decision: decision,
+      score: hit.score, fileName: hit.pf.name, text: hit.pf.text, tokens: 0
+    });
+
+    if (decision === 'cancel') return false;
+    // Continued: this batch is now the baseline for future uploads.
+    recordFileBaselines(base, parsed);
+    return true;
   }
 
   chrome.runtime.sendMessage({ type: 'GET_STATE' }, function (resp) {
@@ -501,10 +458,10 @@
     }
   });
 
-  // 只读观察上传，绝不拦截、绝不重放事件。
-  // 查重统一放到「发送」时刻：取消只是不发请求，页面和附件完全不动。
+  // Upload-time gate: pause the picker event, decide, then let the page
+  // receive the ORIGINAL files (continue) or nothing at all (cancel).
   if (GATE && GATE.install) {
-    GATE.install(document, observeFiles, {
+    GATE.install(document, decideUpload, {
       enabled: function () {
         return !!(settings.enabled && SITES && SITES.looksLikeChat());
       }
