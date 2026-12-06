@@ -22,6 +22,7 @@
         "src/decisionMemo.js",
         "src/confirmDialog.js",
         "src/uploadGate.js",
+        "src/attachmentRemover.js",
         "src/content.js"
       ],
       "css": ["src/styles.css"],

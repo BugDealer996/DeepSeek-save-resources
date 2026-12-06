@@ -34,5 +34,7 @@ echo
 E2E_PORT=$PORT node "$HERE/file-scenarios.js"
 echo
 E2E_PORT=$PORT node "$HERE/edge-scenarios.js"
+echo
+E2E_PORT=$PORT node "$HERE/chip-styles-scenarios.js"
 
 echo "==> done"

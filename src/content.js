@@ -14,6 +14,7 @@
   const GATE = window.DSR_UPLOAD_GATE;
   const DIALOG = window.DSR_CONFIRM_DIALOG;
   const MEMO = window.DSR_DECISION_MEMO;
+  const REMOVER = window.DSR_ATTACHMENT_REMOVER;
   const LANG = (window.DSR_I18N && window.DSR_I18N.lang) || 'en';
 
   let settings = {
@@ -385,129 +386,15 @@
   }
 
   /**
-   * Cancel must remove the ATTACHMENT CHIP the site already created. Clearing
-   * the hidden <input> alone never does that on React apps: the site copied the
-   * File into its own state the moment the native change event fired. So we
-   * click the chip's own remove button (the site's supported UI path), then
-   * reset the hidden input WITHOUT re-dispatching a change — that would clear
-   * every other attachment as well. Only if no chip remove control is found do
-   * we fall back to the old empty-change approach. No reload, no text touched.
+   * Cancel = click the site's own X on just the picked chip(s). Delegated to a
+   * site-agnostic module; it never reloads, never edits the composer text and
+   * never touches other attachments. The old approach only recognised labelled
+   * <button> controls with an exact filename and fired a bare click(), which
+   * silently failed on DeepSeek / ChatGPT / Gemini icon chips.
    */
-  function isVisibleElement(el) {
-    if (!el || el.nodeType !== 1) return false;
-    var r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
-    return !!r && r.width > 0 && r.height > 0;
-  }
-
-  function allElements(scope) {
-    try { return Array.prototype.slice.call(scope.querySelectorAll('*')); }
-    catch (e) { return []; }
-  }
-
-  function composerScope(input, meta) {
-    var chain = [];
-    var node = input || (meta && meta.target);
-    var guard = 0;
-    while (node && guard++ < 14) {
-      chain.push(node);
-      node = node.parentNode || node.host;
-    }
-    var best = null;
-    var bestHeight = Infinity;
-    chain.forEach(function (el) {
-      if (!el || el === document || el === document.body || el === document.documentElement) return;
-      if (!el.querySelector) return;
-      var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
-      if (!r || r.height <= 0 || r.height > 420 || r.height >= bestHeight) return;
-      var editor = el.querySelector('textarea,[contenteditable="true"],[contenteditable="plaintext-only"]');
-      var button = el.querySelector('button,[role="button"]');
-      if (editor || button) { best = el; bestHeight = r.height; }
-    });
-    return best;
-  }
-
-  function searchScopes(input, meta) {
-    var scopes = [];
-    function push(s) { if (s && scopes.indexOf(s) < 0) scopes.push(s); }
-    push(composerScope(input, meta));
-    if (input && input.getRootNode) push(input.getRootNode());
-    push(document);
-    return scopes;
-  }
-
-  function looksLikeRemove(button) {
-    if (!isVisibleElement(button)) return false;
-    var label = [
-      button.getAttribute('aria-label'), button.getAttribute('title'),
-      button.getAttribute('data-testid'), button.className
-    ].join(' ').toLowerCase();
-    if (/remove|delete|close|clear|删除|移除|取消/.test(label)) return true;
-    var text = (button.textContent || '').trim();
-    return text === '' || /^[×x✕✖]$/i.test(text);
-  }
-
-  function clickRemoveControl(chip) {
-    var parents = [chip, chip.parentElement, chip.parentElement && chip.parentElement.parentElement];
-    var selectors = [
-      '[aria-label*="remove" i],[aria-label*="delete" i],[aria-label*="close" i],[aria-label*="删除" i],[aria-label*="移除" i]',
-      '[title*="remove" i],[title*="delete" i],[title*="close" i],[title*="删除" i]',
-      '[data-testid*="remove" i],[data-testid*="delete" i],[class*="remove" i],[class*="close" i],[class*="delete" i]',
-      'button,[role="button"]'
-    ];
-    for (var p = 0; p < parents.length; p++) {
-      var parent = parents[p];
-      if (!parent || !parent.querySelectorAll) continue;
-      for (var s = 0; s < selectors.length; s++) {
-        var buttons = Array.prototype.slice.call(parent.querySelectorAll(selectors[s]));
-        for (var i = 0; i < buttons.length; i++) {
-          if (!looksLikeRemove(buttons[i])) continue;
-          // Never click the chip itself / its file-name label: some sites open
-          // a preview there. Only explicit remove controls are clicked.
-          try { buttons[i].click(); return true; } catch (e) { /* try next */ }
-        }
-      }
-    }
-    return false;
-  }
-
-  function removeAttachment(input, file, meta) {
-    var name = file && file.name;
-    var removed = false;
-    if (name) {
-      var candidates = [];
-      searchScopes(input, meta).forEach(function (scope, rank) {
-        allElements(scope).forEach(function (el) {
-          if (!isVisibleElement(el)) return;
-          var text = (el.textContent || '').trim();
-          if (!text || text.indexOf(name) < 0) return;
-          // Chips are small; skip whole message bubbles/containers.
-          if (text.length > name.length + 80) return;
-          candidates.push({ el: el, rank: rank, len: text.length });
-        });
-      });
-      // Always prefer the composer over an already-sent chat bubble.
-      candidates.sort(function (a, b) {
-        return a.rank - b.rank || a.len - b.len;
-      });
-      for (var i = 0; i < candidates.length && !removed; i++) {
-        removed = clickRemoveControl(candidates[i].el);
-      }
-    }
-    try {
-      if (input) {
-        var current = Array.prototype.slice.call(input.files || []);
-        if (current.length && current.every(function (f) { return sameFile(f, file); })) {
-          input.value = '';
-          // A successful chip click already updated site state. Dispatching an
-          // empty change here would make some sites drop ALL other attachments.
-          if (!removed) {
-            input.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-            input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-          }
-        }
-      }
-    } catch (e) { /* cleanup must never break the page */ }
-    return removed;
+  function removeAttachment(input, files, meta) {
+    if (!REMOVER || !REMOVER.remove) return Promise.resolve(false);
+    return REMOVER.remove(input, files, meta);
   }
 
   function recordFileBaseline(base, file, key, sample) {
@@ -584,6 +471,11 @@
       fileName: hits.map(function (h) { return h.file.name; }).join(', ')
     });
 
+    if (decision === 'cancel') {
+      // One gesture pass removes every chip from this picker action. Doing it
+      // per file would re-scan (and risk double-clicking) between React renders.
+      await removeAttachment(input, hits.map(function (h) { return h.file; }), meta);
+    }
     for (const hit of hits) {
       rememberDecision({
         scope: base.scope, siteId: base.siteId, siteName: base.siteName,
@@ -591,9 +483,7 @@
         score: hit.dup.exact ? 1 : (hit.dup.score || 0), fileName: hit.file.name,
         text: hit.file.name, tokens: 0
       });
-      if (decision === 'cancel') {
-        removeAttachment(input, hit.file, meta);
-      } else {
+      if (decision !== 'cancel') {
         recordFileBaseline(base, hit.file, hit.probe.key, hit.probe.text);
       }
     }

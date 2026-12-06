@@ -68,7 +68,29 @@
   `__memo.clear()` 只清决策记忆、保留基线。
 - 15:28 截图复核发现真实 bug：取消时旧代码只清空隐藏 `<input>`，DeepSeek 已把文件放进附件卡片，
   因此文件仍在。改为点击站点自己的附件移除按钮；R3/R6 在真实 DOM 卡片上验证通过。
+- 16:43 截图复核发现残留 bug：旧移除逻辑只认「带 aria-label/title 的 `<button>` + 完整文件名 + 裸
+  `click()`」，而 DeepSeek/ChatGPT/Gemini 用的是无标签 SVG 图标、截断文件名、Shadow DOM，且处理器
+  常绑在 `mousedown`/`pointerdown`。抽成通用 `attachmentRemover.js`（完整手势 + 跨 shadow root +
+  模糊文件名 + 结构评分），三种站点风格全部在真实浏览器验证叉掉成功。
 - **结论：反复拦截 / 没传过也拦 / 继续没上传 / 取消后附件仍在，均已在真实浏览器验证修复。**
+
+## 跨站点「叉掉附件」（16:48 补充）
+
+> 用户要求：点「停止上传」后系统帮用户把刚选中的附件卡片叉掉，不刷新、不动正文和其他附件；
+> 且不能只适配 DeepSeek，还要适配 ChatGPT、Gemini 等常见 AI。
+
+移除逻辑抽成独立模块 `src/attachmentRemover.js`：**零站点名、零站点专用选择器**，只靠通用结构信号
+（卡片里出现文件名/前缀、右侧的小型 SVG/图标/按钮、remove/close/删除等标签、pointer/mouse/click
+任一事件绑定）。用完整手势序列触发站点自己的关闭控件。
+
+| 案例 | 期望 | 结果 |
+|---|---|---|
+| X1 DeepSeek 风格：无标签的 div+SVG、文件名截断、绑 `mousedown` | 弹窗→停止后卡片被叉掉，正文保留 | PASS |
+| X2 ChatGPT 风格：`aria-label` 的 SVG 按钮、绑 `click` | 同上 | PASS |
+| X3 Gemini 风格：Shadow DOM 中的按钮、绑 `pointerdown` | 同上 | PASS |
+| X4 多附件：重复文件 + 一个不重复附件 | 只叉掉重复的那个，其他附件与正文都在 | PASS |
+
+结果：**4/4 通过**（`tests/e2e/chip-styles-scenarios.js`，真实浏览器 + 真实模块）。
 
 ## 数据清洗记录（15:30 补充）
 
@@ -83,6 +105,6 @@
 
 ## 汇总
 
-- 真实浏览器案例：**29/29 通过**（文本 6 + 文件 13 + 边界 5 + 补充 5）
+- 真实浏览器案例：**33/33 通过**（文本 6 + 文件 13 + 边界 5 + 补充 5 + 跨站点叉掉 4）
 - Node 单元测试：**87/87 通过**（save-resources 54 + data-cleaning 33）
 - 白盒静态审计：13/13 不变量通过

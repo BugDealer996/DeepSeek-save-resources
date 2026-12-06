@@ -67,29 +67,87 @@ window.chrome = {
 };
 
 // ---- 2. site simulation: record what actually reaches the page ----
+// __chipStyle: plain | deepseek | chatgpt | gemini
+// Each style mimics a REAL attachment chip: different close control, different
+// event binding, and (for gemini) a shadow root. The remover must be generic.
 window.__site = { arrivals: [], sends: [], fetchBodies: [], removed: [], chipKeys: {} };
+window.__chipStyle = 'plain';
 function addChip(file){
   var key = file.name + '|' + file.size + '|' + file.lastModified;
   if (window.__site.chipKeys[key]) return;
   window.__site.chipKeys[key] = true;
+  var style = window.__chipStyle || 'plain';
   var chip = document.createElement('div');
-  chip.className = 'attachment-chip';
+  chip.className = 'attachment-chip ds-' + style + '-chip';
   chip.setAttribute('data-name', file.name);
+  chip.style.cssText = 'display:flex;align-items:center;gap:8px;border:1px solid #bbb;padding:4px 8px;margin:4px 0;width:300px;height:34px;';
   var name = document.createElement('span');
-  name.textContent = file.name;
-  var btn = document.createElement('button');
-  btn.type = 'button';
-  btn.setAttribute('aria-label', 'remove ' + file.name);
-  btn.textContent = '×';
-  btn.addEventListener('click', function(){
+  name.className = 'chip-name';
+  var control, eventType;
+  var svg = '<svg viewBox="0 0 24 24" width="14" height="14"><path d="M6 6 L18 18 M18 6 L6 18" stroke="currentColor" fill="none"/></svg>';
+  if (style === 'deepseek') {
+    // No aria-label / title / button tag; truncated name; React-style mousedown.
+    name.textContent = file.name.slice(0, 12) + (file.name.length > 12 ? '…' : '');
+    control = document.createElement('div');
+    control.className = 'ds-close-icon';
+    control.innerHTML = svg;
+    control.style.cssText = 'cursor:pointer;width:18px;height:18px;margin-left:auto;';
+    eventType = 'mousedown';
+  } else if (style === 'chatgpt') {
+    name.textContent = file.name;
+    control = document.createElement('button');
+    control.type = 'button';
+    control.setAttribute('aria-label', 'Remove ' + file.name);
+    control.innerHTML = svg;
+    control.style.cssText = 'cursor:pointer;width:20px;height:20px;margin-left:auto;';
+    eventType = 'click';
+  } else if (style === 'gemini') {
+    // Inside an OPEN shadow root; close button bound to pointerdown.
+    name.textContent = file.name.slice(0, 10) + '…';
+    control = document.createElement('button');
+    control.type = 'button';
+    control.setAttribute('title', 'Remove file');
+    control.innerHTML = svg;
+    control.style.cssText = 'cursor:pointer;width:20px;height:20px;margin-left:auto;';
+    eventType = 'pointerdown';
+  } else {
+    name.textContent = file.name;
+    control = document.createElement('button');
+    control.type = 'button';
+    control.setAttribute('aria-label', 'remove ' + file.name);
+    control.textContent = '×';
+    eventType = 'click';
+  }
+  control.addEventListener(eventType, function(){
     if (chip.parentNode) chip.parentNode.removeChild(chip);
     window.__site.removed.push(file.name);
     delete window.__site.chipKeys[key];
   });
   chip.appendChild(name);
-  chip.appendChild(btn);
-  document.getElementById('attachments').appendChild(chip);
+  chip.appendChild(control);
+  if (style === 'gemini' && !window.__geminiBox) {
+    var host = document.createElement('div');
+    host.id = 'geminiHost';
+    document.body.appendChild(host);
+    window.__geminiBox = host.attachShadow({mode:'open'});
+  }
+  (style === 'gemini' ? window.__geminiBox : document.getElementById('attachments')).appendChild(chip);
 }
+window.__site.chipNames = function(){
+  var out = [];
+  function scan(root){
+    Array.prototype.forEach.call(root.querySelectorAll('.attachment-chip'), function(c){ out.push(c.getAttribute('data-name')); });
+  }
+  scan(document);
+  if (window.__geminiBox) scan(window.__geminiBox);
+  return out;
+};
+window.__site.resetChips = function(){
+  document.getElementById('attachments').innerHTML = '';
+  if (window.__geminiBox) window.__geminiBox.innerHTML = '';
+  window.__site.chipKeys = {};
+  window.__site.removed = [];
+};
 function recordArrivals(el, label){
   ['input','change'].forEach(function(t){
     el.addEventListener(t, function(e){
@@ -146,6 +204,7 @@ window.addEventListener('DSR-modal-ready', function(){});
 </script>
 <script src="/ext/src/confirmDialog.js"></script>
 <script src="/ext/src/uploadGate.js"></script>
+<script src="/ext/src/attachmentRemover.js"></script>
 <script src="/ext/src/content.js"></script>
 <script>
 // Record the info passed to the REAL dialog so the test can verify
