@@ -123,20 +123,23 @@
     };
   }
 
-  /** 在记录列表中找与当前文本最相似的条目，返回 {entry, score} */
-  function findSimilar(prompt, entries, threshold) {
+  /**
+   * 在记录列表中找与当前文本最相似的条目，返回 {entry, score}
+   * raw=true 时不做 cleanNoise —— 给文件内容用：文件里没有寒暄客套，
+   * 反而含大量实义字，清洗会把不同文件压成同一串导致误判。
+   */
+  function findSimilar(prompt, entries, threshold, raw) {
     // 用户要求：相似度 ≥90% 才拦截。
     threshold = threshold || 0.9;
     var best = null, bestScore = 0;
     if (!prompt || !Array.isArray(entries)) return { entry: null, score: 0 };
-    var cleanPrompt = cleanNoise(prompt);
+    var probe = raw ? normalize(prompt) : cleanNoise(prompt);
     for (var i = 0; i < entries.length; i++) {
       var e = entries[i];
       if (!e) continue;
       var candidate = e.fingerprint && e.fingerprint.text ? e.fingerprint.text : e.prompt;
       if (!candidate) continue;
-      // 先清洗垃圾词再比雷同，寒暄/语气差异不影响判断。
-      var score = similarity(cleanPrompt, cleanNoise(candidate));
+      var score = similarity(probe, raw ? normalize(candidate) : cleanNoise(candidate));
       if (score > bestScore) { bestScore = score; best = e; }
     }
     return bestScore >= threshold ? { entry: best, score: bestScore } : { entry: null, score: bestScore };

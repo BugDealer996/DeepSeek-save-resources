@@ -21,6 +21,9 @@
   let seenCount = 0;
   let modalOpen = false;
   const allowed = new Map();
+  // Files observed on this page since the last send, parsed to text.
+  // They are checked together with the prompt when the user sends.
+  let pendingFiles = [];
 
   function ctx() {
     const url = location.href;
@@ -274,6 +277,18 @@
     return decision;
   }
 
+  /** Remember the parsed text of each file uploaded on this page. */
+  function recordFileBaselines(base, files) {
+    files.forEach(function (pf) {
+      if (!pf.hash) return;
+      sendToBg({
+        type: 'RECORD_SEEN', scope: base.scope, hash: pf.hash, text: pf.text,
+        siteId: base.siteId, siteName: base.siteName,
+        conversationId: base.conversationId, kind: 'file', fileName: pf.name
+      });
+    });
+  }
+
   /** Handle a network request decision requested by inject.js. */
   async function handleIntercept(data) {
     const result = { __dsr: true, type: 'DSR_FETCH_RESULT', id: data.id, action: 'pass' };
@@ -293,58 +308,102 @@
       return;
     }
 
+    const base = ctx();
+    // 只把最近 10 分钟内上传的文件算作「本次随消息一起发送」，
+    // 避免整个页面生命周期里最早的附件污染后面的对话。
+    const now = Date.now();
+    pendingFiles = pendingFiles.filter(function (pf) { return now - pf.at < 10 * 60 * 1000; });
+
     const prompt = getPrompt(body);
-    if (!prompt || (SITES && !SITES.looksLikeChat())) {
+    if ((SITES && !SITES.looksLikeChat()) || (!prompt && !pendingFiles.length)) {
       window.postMessage(result, '*');
       return;
     }
 
-    const base = ctx();
     let hash = '';
-    try { hash = await sha256(prompt); } catch (e) { /* ignore */ }
-    if (hash) result.hash = hash;
+    if (prompt) {
+      try { hash = await sha256(prompt); } catch (e) { /* ignore */ }
+      if (hash) result.hash = hash;
+    }
 
-    if (isAllowed(prompt)) {
+    if (prompt && isAllowed(prompt)) {
       window.postMessage(result, '*');
       return;
     }
 
     let exactHit = null;
-    if (settings.cacheEnabled && hash) {
-      const lookup = await sendToBg({ type: 'CACHE_LOOKUP', hash: hash, scope: base.scope });
-      if (lookup.ok && lookup.hit && lookup.entry) exactHit = lookup.entry;
+    let similarHit = null;
+    let promptScore = 0;
+    if (prompt) {
+      if (settings.cacheEnabled && hash) {
+        const lookup = await sendToBg({ type: 'CACHE_LOOKUP', hash: hash, scope: base.scope });
+        if (lookup.ok && lookup.hit && lookup.entry) exactHit = lookup.entry;
+      }
+      const duplicate = await sendToBg({
+        type: 'FIND_DUPLICATE', scope: base.scope, text: prompt, hash: hash, kind: 'prompt'
+      });
+      if (duplicate.ok && duplicate.hit) similarHit = duplicate.entry;
+      promptScore = duplicate.exact ? 1 : (duplicate.score || 0);
     }
 
-    const duplicate = await sendToBg({ type: 'FIND_DUPLICATE', scope: base.scope, text: prompt, hash: hash });
-    const similarHit = duplicate.ok && duplicate.hit ? duplicate.entry : null;
-    const score = duplicate.exact ? 1 : (duplicate.score || 0);
+    // 文件在「发送」这一刻一起查重：只有 ≥90% 相似才命中。
+    // 上传阶段完全不拦截，所以不存在「继续没上传」「取消要点两次」。
+    let fileHit = null;
+    for (const pf of pendingFiles) {
+      if (isAllowed(pf.text)) continue;
+      const dup = await sendToBg({
+        type: 'FIND_DUPLICATE', scope: base.scope, text: pf.text, hash: pf.hash, kind: 'file'
+      });
+      if (dup.ok && dup.hit) {
+        fileHit = { pf: pf, entry: dup.entry, score: dup.exact ? 1 : (dup.score || 0), exact: !!dup.exact };
+        break;
+      }
+    }
 
-    if (!exactHit && !similarHit) {
-      // 关键：正常发送也要留下查重基线，否则第二次发送时永远查不到第一次。
-      if (hash) {
+    const hasHit = !!(exactHit || similarHit || fileHit);
+    if (!hasHit) {
+      // 第一次发送要留下查重基线，否则第二次永远查不到第一次。
+      if (prompt && hash) {
         sendToBg({
           type: 'RECORD_SEEN', scope: base.scope, hash: hash, text: prompt,
           siteId: base.siteId, siteName: base.siteName,
           conversationId: base.conversationId, kind: 'prompt'
         });
       }
+      recordFileBaselines(base, pendingFiles);
+      pendingFiles = [];
       window.postMessage(result, '*');
       return;
     }
 
-    const entry = exactHit || similarHit;
-    const decision = await handleDuplicate(prompt, {
-      id: data.id,
-      kind: 'prompt',
-      entry: entry,
-      score: score,
-      exact: !!exactHit || !!duplicate.exact,
-      canUseCache: !!exactHit,
-      preview: entry.preview || (entry.prompt || '').slice(0, 120),
-      tokens: entry.tokens || 0
-    });
+    // 一次发送只弹一个窗。文件命中优先展示，因为那是用户刚加进来的附件。
+    let info;
+    let decisionText;
+    if (fileHit) {
+      decisionText = fileHit.pf.text;
+      info = {
+        id: data.id, kind: 'file', entry: fileHit.entry,
+        score: fileHit.score, exact: fileHit.exact, canUseCache: false,
+        fileName: fileHit.pf.name,
+        preview: fileHit.entry.preview || fileHit.pf.name,
+        tokens: fileHit.entry.tokens || 0
+      };
+    } else {
+      const entry = exactHit || similarHit;
+      decisionText = prompt;
+      info = {
+        id: data.id, kind: 'prompt', entry: entry,
+        score: exactHit ? 1 : promptScore, exact: !!exactHit, canUseCache: !!exactHit,
+        preview: entry.preview || (entry.prompt || '').slice(0, 120),
+        tokens: entry.tokens || 0
+      };
+    }
+
+    const decision = await handleDuplicate(decisionText, info);
 
     if (decision === 'cancel') {
+      // 取消 = 真实请求根本不发（inject 会用空响应替代）。
+      // 页面、输入框、其他附件一律不动；用户改完再发即可。
       result.action = 'cancel';
     } else if (decision === 'cache' && exactHit) {
       result.action = 'cache';
@@ -354,13 +413,22 @@
       result.action = 'pass';
     }
 
-    // 点「继续」后，本轮真正发出去的是优化后的文本；把它也加入短暂豁免，
-    // 否则站点重试/双通道（fetch + XHR）会用优化文本再触发一次查重弹窗。
     if (result.action === 'pass') {
-      allow(prompt);
+      // 真正发出去的内容记成基线；未命中的文件也要记，方便下次识别。
+      if (prompt && hash && !exactHit && !similarHit) {
+        sendToBg({
+          type: 'RECORD_SEEN', scope: base.scope, hash: hash, text: prompt,
+          siteId: base.siteId, siteName: base.siteName,
+          conversationId: base.conversationId, kind: 'prompt'
+        });
+      }
+      recordFileBaselines(base, pendingFiles.filter(function (pf) { return !fileHit || pf !== fileHit.pf; }));
+      // 双通道（fetch + XHR）短暂豁免，避免同一次发送弹两次。
+      allow(decisionText);
       if (result.body) {
         try { allow(getPrompt(result.body)); } catch (e) { /* ignore */ }
       }
+      pendingFiles = [];
     }
 
     window.postMessage(result, '*');
@@ -370,55 +438,29 @@
   }
 
   /**
-   * Decide for a batch of files BEFORE the site sees them.
-   * Returns 'cancel' to drop the files, or 'pass' to hand them to the page.
-   * No DOM removal, no reload: on cancel the site never received anything.
+   * PASSIVELY observe uploaded files. We never block the site's event and
+   * never re-dispatch anything — the site receives the file normally.
+   * Parsed text is buffered and checked together with the prompt at send time.
    */
-  async function decideFiles(files) {
-    if (!settings.enabled || !SITES || !SITES.looksLikeChat() || !PARSER) return 'pass';
-    if (!files || !files.length) return 'pass';
-    for (let i = 0; i < files.length; i += 1) {
-      const file = files[i];
-      if (!PARSER.isSupported(file.name)) continue;
-      if (modalOpen) return 'pass';
-      let parsed;
-      try {
-        parsed = await PARSER.parseFile(file, {
-          workerSrc: chrome.runtime.getURL('vendor/pdf.worker.min.js')
+  function observeFiles(files) {
+    if (!settings.enabled || !SITES || !SITES.looksLikeChat() || !PARSER) return;
+    if (!files || !files.length) return;
+    Array.prototype.forEach.call(files, function (file) {
+      if (!PARSER.isSupported(file.name)) return;
+      PARSER.parseFile(file, {
+        workerSrc: chrome.runtime.getURL('vendor/pdf.worker.min.js')
+      }).then(function (parsed) {
+        const text = (parsed && parsed.text) || '';
+        if (!text.trim()) return;
+        return sha256(text).then(function (hash) {
+          pendingFiles.push({ name: file.name, text: text, hash: hash, at: Date.now() });
+          if (pendingFiles.length > 12) pendingFiles = pendingFiles.slice(-12);
+        }, function () {
+          pendingFiles.push({ name: file.name, text: text, hash: '', at: Date.now() });
+          if (pendingFiles.length > 12) pendingFiles = pendingFiles.slice(-12);
         });
-      } catch (e) { continue; }
-      const text = (parsed && parsed.text) || '';
-      if (!text.trim()) continue;
-      if (isAllowed(text)) continue;
-      const base = ctx();
-      let hash = '';
-      try { hash = await sha256(text); } catch (e) { /* ignore */ }
-      const dup = await sendToBg({ type: 'FIND_DUPLICATE', scope: base.scope, text: text, hash: hash });
-      if (!dup.ok || !dup.hit) {
-        // 第一次上传的文件必须进查重索引，第二次相同文件才能命中。
-        if (hash) {
-          sendToBg({
-            type: 'RECORD_SEEN', scope: base.scope, hash: hash, text: text,
-            siteId: base.siteId, siteName: base.siteName,
-            conversationId: base.conversationId, kind: 'file', fileName: file.name
-          });
-        }
-        continue;
-      }
-
-      const decision = await handleDuplicate(text, {
-        id: null,
-        kind: 'file',
-        entry: dup.entry,
-        score: dup.exact ? 1 : (dup.score || 0),
-        exact: !!dup.exact,
-        canUseCache: false,
-        fileName: file.name,
-        preview: dup.entry.preview || file.name
-      });
-      if (decision === 'cancel') return 'cancel';
-    }
-    return 'pass';
+      }).catch(function () { /* 解析失败：文件照常上传，只是不参与查重 */ });
+    });
   }
 
   chrome.runtime.sendMessage({ type: 'GET_STATE' }, function (resp) {
@@ -459,10 +501,10 @@
     }
   });
 
-  // 关键：在站点自己的处理器之前拦住文件。取消时站点从头到尾没收到文件，
-  // 不需要刷新页面，也不会影响输入中的文字、对话和其他附件。
+  // 只读观察上传，绝不拦截、绝不重放事件。
+  // 查重统一放到「发送」时刻：取消只是不发请求，页面和附件完全不动。
   if (GATE && GATE.install) {
-    GATE.install(document, decideFiles, {
+    GATE.install(document, observeFiles, {
       enabled: function () {
         return !!(settings.enabled && SITES && SITES.looksLikeChat());
       }

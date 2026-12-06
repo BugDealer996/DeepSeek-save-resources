@@ -193,16 +193,25 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
           // 2) 等长采样指纹：当前文本与历史指纹都压到同一长度再比，
           //    避免长 PDF 全文 vs 1600 字截断指纹被长度惩罚压到接近 0。
-          const probe = sim && sim.signature ? sim.signature(text, 1600).text : text;
-          const scopedSeen = Object.values(seen).filter(function (h) { return h.scope === msg.scope; });
-          const scopedHistory = history.filter(function (h) { return h.scope === msg.scope; });
+          const isFile = msg.kind === 'file';
+          // 文件用更长的采样指纹（6000 字）+ 原文比对：文件没有寒暄客套，
+          // 清洗反而会把不同文档压成同一串。短采样会让长文档误判成重复。
+          const probe = sim && sim.signature
+            ? sim.signature(text, isFile ? 6000 : 1600).text
+            : text;
+          const scopedSeen = Object.values(seen).filter(function (h) {
+            return h.scope === msg.scope && (isFile ? (h.kind || 'prompt') === 'file' : (h.kind || 'prompt') === 'prompt');
+          });
+          const scopedHistory = history.filter(function (h) {
+            return h.scope === msg.scope && (isFile ? h.kind === 'file' : h.kind !== 'file');
+          });
           const candidates = scopedSeen.concat(scopedHistory);
           let best = null, score = 0;
           if (sim && probe) {
-            const r = sim.findSimilar(probe, candidates, DUPLICATE_THRESHOLD);
+            const r = sim.findSimilar(probe, candidates, DUPLICATE_THRESHOLD, isFile);
             best = r.entry; score = r.score;
-            // 换说法但核心内容相同（如「告诉我1+1等于几」vs「我想知道1+1等于几」）。
-            if (!best && sim.findCoreMatch) {
+            // 换说法但问同一件事，只对对话生效；文件不做核心词匹配。
+            if (!best && !isFile && sim.findCoreMatch) {
               const c = sim.findCoreMatch(text, candidates, DUPLICATE_THRESHOLD);
               best = c.entry; score = c.score;
             }
@@ -218,9 +227,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const hash = String(msg.hash || '');
           if (hash && text) {
             const sim = self.DSR_SIMILARITY || null;
+            const isFile = msg.kind === 'file';
+            const fpChars = isFile ? 6000 : 1600;
             const fp = sim && sim.signature
-              ? sim.signature(text, 1600)
-              : { text: text.toLowerCase().slice(0, 1600), len: text.length };
+              ? sim.signature(text, fpChars)
+              : { text: text.toLowerCase().slice(0, fpChars), len: text.length };
             seen[hash] = {
               hash: hash,
               fingerprint: fp,
