@@ -13,7 +13,10 @@
      preview/copy/edit buttons. A correct remover must never click these. -->
 <div id="messages" style="border:1px dashed #ccc;padding:8px;width:520px;margin-top:10px">
   <div id="messageQuote">关于你上传的 ADS2003-TC2_cw_coverage.txt，我已经分析完毕，这是预览内容。</div>
-  <button id="messagePreview" aria-label="Preview file" style="cursor:pointer">预览文件</button>
+  <div class="attachment-chip" data-name="CW2_watermark.ipynb" style="display:flex;align-items:center;border:1px solid #bbb;padding:4px 8px;margin:4px 0;width:300px;height:34px">
+    <span class="chip-name">CW2_watermark.ipynb</span>
+    <button id="messagePreview" aria-label="Preview CW2_watermark.ipynb" style="cursor:pointer;margin-left:auto">预览</button>
+  </div>
   <button id="messageCopy" aria-label="Copy code" style="cursor:pointer">复制代码</button>
   <button id="messageEdit" aria-label="Edit file" style="cursor:pointer">编辑文件</button>
 </div>
@@ -139,9 +142,11 @@ function addChip(file){
   chip.appendChild(name);
   chip.appendChild(control);
   if (style === 'gemini' && !window.__geminiBox) {
+    // The host lives INSIDE the composer, like a real site's shadow attachment
+    // area. A host on document.body would be out of the composer's scope.
     var host = document.createElement('div');
     host.id = 'geminiHost';
-    document.body.appendChild(host);
+    document.getElementById('composerBox').appendChild(host);
     window.__geminiBox = host.attachShadow({mode:'open'});
   }
   (style === 'gemini' ? window.__geminiBox : document.getElementById('attachments')).appendChild(chip);

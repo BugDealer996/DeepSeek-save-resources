@@ -132,6 +132,32 @@ async function main() {
     return true;
   })()`);
 
+  // Regression: CW2_watermark.txt cancelled while a message-area
+  // CW2_watermark.ipynb chip has a preview button. The old 8-char prefix
+  // matched both and opened the preview panel.
+  await reset('deepseek');
+  const similarName = 'CW2_watermark.txt';
+  const similarContent = 'PREFIX COLLISION baseline content for cw2 watermark';
+  await upload(similarName, similarContent);
+  await upload(similarName, similarContent);
+  const similarDialog = await c.eval(`!!document.querySelector('.dsr-overlay')`);
+  const similarClick = await clickGhost();
+  const similar = await c.eval(`({
+    chips: window.__site.chipNames(),
+    decoys: window.__siteDecoys,
+    ipynbStillThere: !!document.querySelector('#messages .attachment-chip'),
+    text: document.getElementById('composer').value
+  })`);
+  results.push({
+    id: 'prefix',
+    name: '相似文件名不误开预览',
+    expect: 'CW2_watermark.txt 被叉掉，消息里 CW2_watermark.ipynb 的预览按钮点击数 0',
+    pass: similarDialog && similarClick && similar.chips.indexOf(similarName) < 0 &&
+          similar.decoys.preview === 0 && similar.ipynbStillThere &&
+          similar.text === '请分析这两份报告',
+    data: { similarDialog, similarClick, ...similar }
+  });
+
   // Multi-attachment safety: only the duplicate chip goes away.
   await reset('deepseek');
   await c.eval(`(function(){
