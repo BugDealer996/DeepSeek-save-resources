@@ -19,7 +19,7 @@
         "vendor/pako.min.js",
         "vendor/pdf.min.js",
         "src/fileParser.js",
-        "src/attachment.js",
+        "src/uploadGate.js",
         "src/content.js"
       ],
       "css": ["src/styles.css"],

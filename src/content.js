@@ -11,7 +11,7 @@
   const SIM = window.DSR_SIMILARITY;
   const SITES = window.DSR_SITES;
   const PARSER = window.AITidyFileParser;
-  const REMOVER = window.DSR_ATTACHMENT;
+  const GATE = window.DSR_UPLOAD_GATE;
   const LANG = (window.DSR_I18N && window.DSR_I18N.lang) || 'en';
 
   let settings = {
@@ -360,15 +360,18 @@
     if (result.action === 'pass' && base.siteId === 'deepseek') result._cachePrompt = prompt;
   }
 
-  /** Uploaded file: compare extracted text in the same AI + conversation. */
-  async function handleFiles(input) {
-    if (!settings.enabled || !SITES || !SITES.looksLikeChat()) return;
-    const files = input.files;
-    if (!files || !files.length || !PARSER) return;
+  /**
+   * Decide for a batch of files BEFORE the site sees them.
+   * Returns 'cancel' to drop the files, or 'pass' to hand them to the page.
+   * No DOM removal, no reload: on cancel the site never received anything.
+   */
+  async function decideFiles(files) {
+    if (!settings.enabled || !SITES || !SITES.looksLikeChat() || !PARSER) return 'pass';
+    if (!files || !files.length) return 'pass';
     for (let i = 0; i < files.length; i += 1) {
       const file = files[i];
       if (!PARSER.isSupported(file.name)) continue;
-      if (modalOpen) return;
+      if (modalOpen) return 'pass';
       let parsed;
       try {
         parsed = await PARSER.parseFile(file, {
@@ -404,16 +407,9 @@
         fileName: file.name,
         preview: dup.entry.preview || file.name
       });
-      if (decision === 'cancel') {
-        // 用户选择「取消/不问了」：把刚加进来的附件也从当前页面叉掉。
-        // 只操作本页 DOM 和 file input；站点若已自行上传到它自己的服务器，
-        // 插件无法撤销那一步，这里只保证输入框和附件列表恢复干净。
-        try {
-          if (REMOVER && REMOVER.removeAttachment) REMOVER.removeAttachment(file, input);
-          else { try { input.value = ''; } catch (e) { /* ignore */ } }
-        } catch (e) { /* 撤回失败不能影响插件其它功能 */ }
-      }
+      if (decision === 'cancel') return 'cancel';
     }
+    return 'pass';
   }
 
   chrome.runtime.sendMessage({ type: 'GET_STATE' }, function (resp) {
@@ -454,16 +450,15 @@
     }
   });
 
-  document.addEventListener('change', function (e) {
-    const input = e.target;
-    if (input && input.tagName === 'INPUT' && input.type === 'file') handleFiles(input);
-  }, true);
-
-  // 拖拽上传不经过 <input type=file> 的 change 事件。
-  document.addEventListener('drop', function (e) {
-    const dt = e.dataTransfer;
-    if (dt && dt.files && dt.files.length) handleFiles({ files: dt.files, value: '' });
-  }, true);
+  // 关键：在站点自己的处理器之前拦住文件。取消时站点从头到尾没收到文件，
+  // 不需要刷新页面，也不会影响输入中的文字、对话和其他附件。
+  if (GATE && GATE.install) {
+    GATE.install(document, decideFiles, {
+      enabled: function () {
+        return !!(settings.enabled && SITES && SITES.looksLikeChat());
+      }
+    });
+  }
 
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (msg && msg.type === 'PING') sendResponse({ ok: true });
