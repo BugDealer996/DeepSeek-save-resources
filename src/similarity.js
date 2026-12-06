@@ -198,7 +198,47 @@
    * 全被当成重复而拦截。用户明确要求「只有相似度 ≥90% 才拦截」。
    * 现在数字只是普通特征，参与整体打分，不再有任何一票命中的捷径。
    */
+  /**
+   * 数学/算式类提问的“意图签名”。
+   *
+   * 「1+1=?」「你知道1加上等于几吗？可以告诉我吗」这类换说法其实是同一个
+   * 问题，但清洗后字面几乎不重合（「1 1」 vs 「你知道1加上等于几」），
+   * 纯字符相似度识别不了。这里提取三个稳定信号：
+   *   1. 是不是在“求结果”（=? / 等于几 / 是多少 / 答案…）
+   *   2. 用了哪种运算（加减乘除，含中文“加/加上”）
+   *   3. 参与的数字集合（去重排序，中文数字已归一）
+   * 三者都一致才判等价，缺一不可——所以「2026年总结」和「2026年计划」
+   * 「合同A-1」和「发票B-1」这类只有数字相同的文本不会被误伤。
+   */
+  function mathIntent(text) {
+    var s = canonicalizeNumerals(String(text || ''));
+    var seeking = /(?:[=＝]\s*[?？?])|等于几|等于多少|是几|是多少|结果是|答案|求出|求$|几[?？?]?$|多少[?？?]?$/.test(s);
+    if (!seeking) return null;
+    var ops = '';
+    if (/[+＋]/.test(s) || /加/.test(s)) ops += 'a';
+    if (/[-－﹣]/.test(s) || /减/.test(s)) ops += 's';
+    if (/[×*＊]/.test(s) || /乘/.test(s)) ops += 'm';
+    if (/[÷/／]/.test(s) || /除/.test(s)) ops += 'd';
+    if (!ops) return null;
+    var nums = (s.match(/\d+/g) || []).map(function (n) {
+      var v = parseInt(n, 10);
+      return isNaN(v) ? n : String(v);
+    });
+    var uniq = [];
+    nums.forEach(function (n) { if (uniq.indexOf(n) < 0) uniq.push(n); });
+    if (!uniq.length) return null;
+    uniq.sort(function (x, y) {
+      var nx = Number(x), ny = Number(y);
+      return (isNaN(nx) || isNaN(ny)) ? String(x).localeCompare(String(y)) : nx - ny;
+    });
+    return ops + '|' + uniq.join(',');
+  }
+
   function coreMatch(a, b) {
+    var ia = mathIntent(a), ib = mathIntent(b);
+    // 两句都是算式题时只认意图签名。因为 normalize 会把 + - = 都压成空格，
+    // 「1+1」和「1-1」清洗后都是「1 1」，靠字符相似度会把不同算式误判成重复。
+    if (ia && ib) return ia === ib ? 1 : 0;
     var ca = cleanNoise(a), cb = cleanNoise(b);
     if (!ca || !cb) return 0;
     return similarity(ca, cb);
@@ -290,7 +330,7 @@
     similarity: similarity, findSimilar: findSimilar, normalize: normalize,
     canonicalizeNumerals: canonicalizeNumerals,
     cleanNoise: cleanNoise, signature: signature,
-    coreMatch: coreMatch, findCoreMatch: findCoreMatch,
+    coreMatch: coreMatch, findCoreMatch: findCoreMatch, mathIntent: mathIntent,
     optimizeForSend: optimizeForSend
   };
   root.DSR_SIMILARITY = api;

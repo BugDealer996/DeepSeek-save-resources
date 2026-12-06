@@ -63,9 +63,11 @@ test('core match catches rephrased questions that share real content', () => {
 
 test('sharing only numbers but no words is NOT a duplicate', () => {
   // 旧版用「数字序列相同 → 直接 100%」来抓改写，结果把所有含相同数字的
-  // 文档都拦了。用户明确要求只有 ≥90% 相似才拦截，因此这类只有数字相同的
-  // 句子必须放行。
-  assert.ok(sim.coreMatch('1+1？你知道答案吗？', '告诉我1+1等于几') < 0.9);
+  // 文档都拦了。用户明确要求只有 ≥90% 相似才拦截，因此这类只有数字相同、
+  // 但没有算式意图的句子必须放行。
+  assert.ok(sim.coreMatch('编号是A-1的文档', '编号是B-1的文档') < 0.9);
+  // 而真正问同一个算式（哪怕换说法）应该拦——这是用户后来补充的需求。
+  assert.ok(sim.coreMatch('1+1？你知道答案吗？', '告诉我1+1等于几') >= 0.9);
 });
 
 test('core match does not catch different numbers or unrelated topics', () => {
@@ -129,4 +131,21 @@ test('meaning-bearing words are kept so distinct questions stay distinct', () =>
   assert.notEqual(sim.cleanNoise('帮我看看这个文件'), sim.cleanNoise('帮我看看那个文件'));
   assert.ok(sim.similarity('帮我看看这个文件', '帮我看看那个文件') < 0.9);
   assert.ok(sim.similarity('合同中甲方的责任', '合同中乙方的责任') < 0.9);
+});
+
+test('math intent catch: reworded arithmetic questions are duplicates', () => {
+  // 用户报的 bug：问过「1+1=?」再问「你知道1加上等于几吗？可以告诉我吗」没拦。
+  assert.ok(sim.coreMatch('1+1=?', '你知道1加上等于几吗？可以告诉我吗') >= 0.9);
+  assert.ok(sim.coreMatch('1+1等于几', '1加1的结果是多少') >= 0.9);
+  const entries = [{ prompt: '1+1=?' }];
+  assert.equal(sim.findCoreMatch('你知道1加上等于几吗', entries, 0.9).entry, entries[0]);
+});
+
+test('math intent does not over-block different calculations', () => {
+  assert.ok(sim.coreMatch('1+1=?', '1+2=?') < 0.9, 'different operand');
+  assert.ok(sim.coreMatch('1+1=?', '2+2=?') < 0.9, 'different numbers');
+  assert.ok(sim.coreMatch('1+1=?', '1-1=?') < 0.9, 'different operator');
+  assert.ok(sim.coreMatch('2026年总结', '2026年计划') < 0.9, 'no calculation intent');
+  assert.equal(sim.mathIntent('2026年总结'), null, 'no seeking + operator => not math');
+  assert.equal(sim.mathIntent('合同编号A-1'), null);
 });

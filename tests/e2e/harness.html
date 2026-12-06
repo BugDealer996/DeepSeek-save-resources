@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>DSR Blackbox Harness</title></head>
+<body>
+<h3>DSR Blackbox Harness</h3>
+<textarea id="composer" rows="2" cols="50">1+1等于几</textarea>
+<button id="send">send</button>
+<input type="file" id="plainFile" multiple>
+<div id="shadowHost"></div>
+<script>
+// ---- 1. mock chrome API + in-memory background ----
+window.__bg = {
+  seen: [],        // {scope, hash, text, kind, fileName}
+  decisions: [],
+  hits: 0,
+  settings: { enabled: true, cacheEnabled: true, compressEnabled: true, optimizeSend: false, keepRecent: 2, compressRatio: 0.25 }
+};
+function norm(t){ return String(t||'').replace(/\s+/g,'').toLowerCase(); }
+function sim(a,b){
+  a=norm(a); b=norm(b);
+  if(!a||!b) return 0;
+  if(a===b) return 1;
+  // simple containment-based score for harness
+  if(a.indexOf(b)>=0||b.indexOf(a)>=0) return Math.min(a.length,b.length)/Math.max(a.length,b.length);
+  let same=0, max=Math.max(a.length,b.length), n=Math.min(a.length,b.length);
+  for(let i=0;i<n;i++) if(a[i]===b[i]) same++;
+  return same/max;
+}
+window.chrome = {
+  runtime: {
+    id: 'harness',
+    getURL: function(p){ return '/ext/' + p; },
+    sendMessage: function(msg, cb){
+      var r = { ok:true };
+      var bg = window.__bg;
+      if(msg.type==='GET_STATE'){ r.settings = bg.settings; }
+      else if(msg.type==='FIND_DUPLICATE'){
+        // Use the REAL similarity module so the harness matches production logic.
+        var S = window.DSR_SIMILARITY;
+        var isFile = msg.kind==='file';
+        // Background does an exact hash lookup first (used by file metadata keys).
+        var exact = msg.hash && bg.seen.filter(function(s){ return s.hash===msg.hash && s.scope===msg.scope; })[0];
+        if(exact){ r.hit=true; r.exact=true; r.score=1; r.entry={preview:exact.text,prompt:exact.text,tokens:exact.text.length}; setTimeout(function(){cb&&cb(r);},0); return; }
+        var probe = (S&&S.signature) ? S.signature(msg.text, isFile?6000:1600).text : msg.text;
+        var cands = bg.seen.filter(function(s){
+          if(s.scope!==msg.scope) return false;
+          return isFile ? (s.kind||'prompt')==='file' : (s.kind||'prompt')==='prompt';
+        }).map(function(s){ return {preview:s.text.slice(0,120),prompt:s.text,tokens:s.text.length,kind:s.kind}; });
+        var best=null, score=0;
+        if(S&&probe){
+          var rr=S.findSimilar(probe,cands,0.9,isFile); best=rr.entry; score=rr.score;
+          if(!best && !isFile && S.findCoreMatch){ var cc=S.findCoreMatch(msg.text,cands,0.9); best=cc.entry; score=cc.score; }
+        }
+        r.hit=!!best; r.exact=false; r.score=score; r.entry=best||null;
+      }
+      else if(msg.type==='CACHE_LOOKUP'){ r.hit=false; }
+      else if(msg.type==='RECORD_SEEN'){ bg.seen.push({scope:msg.scope,hash:msg.hash,text:msg.text,kind:msg.kind,fileName:msg.fileName}); }
+      else if(msg.type==='RECORD_DECISION'){ bg.decisions.push(msg); }
+      else if(msg.type==='RECORD_REQUEST'||msg.type==='RECORD_HIT'||msg.type==='CACHE_SAVE'){ bg.hits++; }
+      setTimeout(function(){ cb && cb(r); }, 0);
+    },
+    onMessage: { addListener: function(){} }
+  },
+  storage: { onChanged: { addListener: function(){} } }
+};
+
+// ---- 2. site simulation: record what actually reaches the page ----
+window.__site = { arrivals: [], sends: [], fetchBodies: [] };
+function recordArrivals(el, label){
+  ['input','change'].forEach(function(t){
+    el.addEventListener(t, function(e){
+      window.__site.arrivals.push({ label:label, type:t, names:Array.prototype.map.call(e.target.files||[],function(f){return f.name;}) });
+    });
+  });
+}
+recordArrivals(document.getElementById('plainFile'), 'plain');
+window.__shadowInput = document.getElementById('shadowHost').attachShadow({mode:'open'});
+window.__shadowInput.innerHTML = '<input type="file" id="sf" multiple>';
+window.__shadowFile = window.__shadowInput.getElementById('sf');
+recordArrivals(window.__shadowFile, 'shadow');
+
+// drop target
+window.__dropEl = document.createElement('div');
+window.__dropEl.id = 'dropZone';
+document.body.appendChild(window.__dropEl);
+['drop','paste'].forEach(function(t){
+  window.__dropEl.addEventListener(t, function(e){
+    var dt = e.dataTransfer || e.clipboardData;
+    window.__site.arrivals.push({ label:'drop', type:t, names:Array.prototype.map.call((dt&&dt.files)||[],function(f){return f.name;}) });
+  });
+});
+
+document.getElementById('send').addEventListener('click', function(){
+  window.__site.sends.push(document.getElementById('composer').value);
+});
+
+// ---- 3. dialog auto-answer control (tests button action mapping) ----
+window.__dialog = { nextAction: null, log: [], autoClick: true };
+window.addEventListener('DSR-modal-ready', function(){});
+</script>
+<!-- load real modules in manifest order -->
+<script src="/ext/src/i18n.js"></script>
+<script src="/ext/src/summarizer.js"></script>
+<script src="/ext/src/similarity.js"></script>
+<script src="/ext/src/sites.js"></script>
+<script src="/ext/vendor/pako.min.js"></script>
+<script src="/ext/vendor/pdf.min.js"></script>
+<script src="/ext/src/fileParser.js"></script>
+<script src="/ext/src/decisionMemo.js"></script>
+<script>
+// capture the memo instance content.js will create, for test isolation
+(function(){
+  var orig = window.DSR_DECISION_MEMO.createMemo;
+  window.DSR_DECISION_MEMO.createMemo = function(ttl, keyOf){
+    var m = orig(ttl, keyOf);
+    window.__memo = m;
+    return m;
+  };
+})();
+</script>
+<script src="/ext/src/confirmDialog.js"></script>
+<script src="/ext/src/uploadGate.js"></script>
+<script src="/ext/src/content.js"></script>
+<script>
+// Record the info passed to the REAL dialog so the test can verify
+// button-label -> action mapping. Do NOT replace ask(); the driver clicks
+// the real buttons via CDP.
+(function(){
+  var D = window.DSR_CONFIRM_DIALOG;
+  if(!D || !D.ask){ window.__err = 'no dialog'; return; }
+  var orig = D.ask;
+  D.ask = function(info, T){
+    window.__dialog.log.push({ primaryText:info.primaryText, primaryAction:info.primaryAction, ghostText:info.ghostText, ghostAction:info.ghostAction });
+    return orig(info, T).then(function(action){
+      window.__dialog.lastResolved = action;
+      return action;
+    });
+  };
+  window.__harnessReady = true;
+})();
+</script>
+</body></html>

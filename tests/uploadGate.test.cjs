@@ -24,7 +24,6 @@ class FakeDoc {
   addEventListener(type, fn, capture) {
     (capture ? this.capture : this.bubble).push({ type, fn });
   }
-  createEvent() { return new FakeEvent(''); }
   emit(target, ev) {
     ev.target = target;
     for (const l of this.capture) {
@@ -32,10 +31,7 @@ class FakeDoc {
       l.fn(ev);
       if (ev._stopped) return;
     }
-    for (const fn of (target.listeners[ev.type] || [])) {
-      fn(ev);
-      if (ev._stopped) return;
-    }
+    for (const fn of (target.listeners[ev.type] || [])) fn(ev);
     for (const l of this.bubble) {
       if (l.type !== ev.type) continue;
       l.fn(ev);
@@ -44,138 +40,130 @@ class FakeDoc {
   }
 }
 
-class FakeInput {
-  constructor() {
-    this.tagName = 'INPUT';
-    this.type = 'file';
+// Stands in for a real DOM node with the site's own listener attached.
+class FakeTarget {
+  constructor(tagName, type) {
+    this.tagName = tagName;
+    this.type = type;
     this.files = [];
     this.listeners = {};
-    this.isConnected = true;
     this.siteCalls = [];
     this.value = 'C:\\fakepath\\report.pdf';
   }
   addEventListener(type, fn) {
     (this.listeners[type] || (this.listeners[type] = [])).push(fn);
   }
+  // Simulate the site registering its own handler (what React/DeepSeek does).
+  siteListen(type) {
+    this.addEventListener(type, (ev) => {
+      this.siteCalls.push({ type: ev.type, files: this.files, dataTransfer: ev.dataTransfer });
+    });
+  }
   dispatchEvent(ev) {
-    this.siteCalls.push({ type: ev.type, files: this.files, name: this.files[0] && this.files[0].name });
+    (this.listeners[ev.type] || []).slice().forEach((fn) => fn(ev));
     return true;
   }
 }
 
-function flush() { return new Promise(r => setImmediate(r)); }
+function makeInput(files) {
+  const input = new FakeTarget('INPUT', 'file');
+  input.files = files;
+  input.siteListen('input');
+  input.siteListen('change');
+  return input;
+}
 
-test('upload is paused until decide() resolves true; site then gets the SAME file', async () => {
+test('site receives file synchronously and event is never prevented/stopped', () => {
   const doc = new FakeDoc();
-  const input = new FakeInput();
   const file = { name: 'report.pdf', size: 10 };
-  input.files = [file];
-  let resolve;
-  const decide = () => new Promise(r => { resolve = r; });
+  const input = makeInput([file]);
+  let observed = null;
+  GATE.install(doc, (files) => { observed = files; });
 
-  GATE.install(doc, decide);
-  const ev = new FakeEvent('change');
+  const ev = new FakeEvent('change', { bubbles: true, composed: true });
   doc.emit(input, ev);
 
-  assert.equal(ev.defaultPrevented, true, 'held event is prevented');
-  assert.equal(ev._stopped, true, 'site must not see it yet');
-  assert.deepEqual(input.siteCalls, [], 'nothing uploaded while deciding');
-  assert.equal(input.files[0], file, 'file object untouched while deciding');
-
-  resolve(true);
-  await flush();
-  assert.equal(input.siteCalls.length, 1, 'site receives the file once after continue');
-  assert.equal(input.siteCalls[0].name, 'report.pdf');
-  assert.equal(input.siteCalls[0].files[0], file, 'same File object, not a clone');
+  assert.equal(observed[0], file, 'observer sees the SAME File object');
+  assert.equal(ev.defaultPrevented, false, 'event is never prevented');
+  assert.equal(ev._stopped, false, 'event is never stopped');
+  assert.equal(input.siteCalls.length, 1, 'site handler ran exactly once, synchronously');
+  assert.equal(input.siteCalls[0].files[0], file);
 });
 
-test('cancelling clears input.value and never reaches the site', async () => {
+test('slow async observe never delays or blocks the site', async () => {
   const doc = new FakeDoc();
-  const input = new FakeInput();
-  input.files = [{ name: 'x.pdf', size: 1 }];
-  let resolve;
-  GATE.install(doc, () => new Promise(r => { resolve = r; }));
+  const input = makeInput([{ name: 'big.pdf', size: 999 }]);
+  GATE.install(doc, () => new Promise(r => setTimeout(r, 100)));
 
+  const t0 = Date.now();
   doc.emit(input, new FakeEvent('change'));
-  resolve(false);
-  await flush();
-
-  assert.equal(input.value, '', 'input cleared so the file is gone');
-  assert.deepEqual(input.siteCalls, [], 'site never received the file');
+  assert.ok(Date.now() - t0 < 30, 'emit returns immediately, no await on decision');
+  assert.equal(input.siteCalls.length, 1);
+  await new Promise(r => setTimeout(r, 130));
+  assert.equal(input.siteCalls.length, 1, 'no re-dispatch, no duplicate upload');
 });
 
-test('input+change from one picker action produce ONE decision and ONE upload', async () => {
+test('input+change from one picker collapse into ONE observation (no double dialog)', () => {
   const doc = new FakeDoc();
-  const input = new FakeInput();
-  input.files = [{ name: 'a.pdf', size: 1 }];
-  let decisions = 0;
-  GATE.install(doc, () => { decisions += 1; return true; });
+  const input = makeInput([{ name: 'a.pdf', size: 1, lastModified: 5 }]);
+  let observations = 0;
+  GATE.install(doc, () => { observations += 1; });
 
   doc.emit(input, new FakeEvent('input'));
   doc.emit(input, new FakeEvent('change'));
-  await flush();
-
-  assert.equal(decisions, 1, 'one dialog decision for the batch');
-  assert.equal(input.siteCalls.length, 2, 'both input and change are released for framework compatibility');
+  assert.equal(observations, 1, 'same FileList within 1.5s observed once');
+  assert.equal(input.siteCalls.length, 2, 'both events reached the site normally');
 });
 
-test('composedPath finds a file input hidden in a shadow root', async () => {
+test('composedPath finds a file input inside a shadow root', () => {
   const doc = new FakeDoc();
-  const realInput = new FakeInput();
+  const realInput = makeInput([{ name: 'deep.pdf', size: 2 }]);
   const host = { tagName: 'DS-FILE-PICKER', listeners: {}, isConnected: true };
-  host.dispatchEvent = () => {};
-  realInput.files = [{ name: 'deep.pdf', size: 2 }];
   let seen = null;
-  GATE.install(doc, (files) => { seen = files.map(f => f.name); return true; });
+  GATE.install(doc, (files) => { seen = files.map(f => f.name); });
 
   const ev = new FakeEvent('change', { composed: true });
   ev.path = [realInput, host, doc];
   doc.emit(host, ev);
-  await flush();
 
-  assert.deepEqual(seen, ['deep.pdf'], 'file inside shadow DOM is detected');
+  assert.deepEqual(seen, ['deep.pdf']);
+  assert.equal(ev._stopped, false, 'shadow-DOM event also passes through untouched');
 });
 
-test('drag and drop is held, then released with the SAME DataTransfer', async () => {
+test('drop and paste pass the SAME DataTransfer through and observe once', () => {
   const doc = new FakeDoc();
-  const target = { listeners: {}, isConnected: true, calls: [] };
-  target.addEventListener = (type, fn) => { (target.listeners[type] || (target.listeners[type] = [])).push(fn); };
-  target.dispatchEvent = (ev) => { target.calls.push(ev); return true; };
-  const file = { name: 'drop.pdf', size: 1 };
+  const target = new FakeTarget('DIV', undefined);
+  target.siteListen('drop');
+  const file = { name: 'drop.pdf', size: 1, lastModified: 1 };
   const dt = { files: [file] };
+  let observed = 0;
+  GATE.install(doc, () => { observed += 1; });
 
-  let resolve;
-  GATE.install(doc, () => new Promise(r => { resolve = r; }));
   const ev = new FakeEvent('drop', { dataTransfer: dt });
   doc.emit(target, ev);
-
-  assert.equal(ev._stopped, true, 'drop held');
-  resolve(true);
-  await flush();
-  assert.equal(target.calls.length, 1, 'drop released to site');
-  assert.equal(target.calls[0].dataTransfer, dt, 'same DataTransfer object');
+  assert.equal(observed, 1);
+  assert.equal(ev._stopped, false);
+  assert.equal(target.siteCalls.length, 1, 'site receives the drop natively');
+  assert.equal(target.siteCalls[0].dataTransfer, dt, 'same DataTransfer, not a clone');
 });
 
-test('disabled gate neither holds nor touches the site', async () => {
+test('disabled observer neither observes nor touches the site', () => {
   const doc = new FakeDoc();
-  const input = new FakeInput();
-  input.files = [{ name: 'c.pdf', size: 3 }];
+  const input = makeInput([{ name: 'c.pdf', size: 3 }]);
   let called = false;
-  GATE.install(doc, () => { called = true; return true; }, { enabled: () => false });
+  GATE.install(doc, () => { called = true; }, { enabled: () => false });
   const ev = new FakeEvent('change');
   doc.emit(input, ev);
-  await flush();
   assert.equal(called, false);
   assert.equal(ev._stopped, false);
   assert.equal(input.value !== '', true);
+  assert.equal(input.siteCalls.length, 1, 'site still receives the file');
 });
 
-test('a throwing decision fails open instead of freezing the upload', async () => {
+test('a throwing observer can never break the upload', () => {
   const doc = new FakeDoc();
-  const input = new FakeInput();
-  input.files = [{ name: 'd.pdf', size: 4 }];
+  const input = makeInput([{ name: 'd.pdf', size: 4 }]);
   GATE.install(doc, () => { throw new Error('boom'); });
   assert.doesNotThrow(() => doc.emit(input, new FakeEvent('change')));
-  await flush();
-  assert.equal(input.siteCalls.length, 1, 'upload proceeds on decision error');
+  assert.equal(input.siteCalls.length, 1, 'upload proceeds even if observer throws');
 });

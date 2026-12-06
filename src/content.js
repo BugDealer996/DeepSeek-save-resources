@@ -35,6 +35,12 @@
       })
     : null;
 
+  // File uploads use a SHORT de-dupe window only (the gate already collapses
+  // one picker action's input+change). Reusing the 20s decisionMemo here made
+  // a genuine second upload look like a re-dispatch and skipped the dialog.
+  const recentUploads = new Map();
+  const UPLOAD_DEDUPE_MS = 1500;
+
   function ctx() {
     const url = location.href;
     const site = (SITES && SITES.match(url)) || { id: 'unknown', name: 'AI' };
@@ -223,18 +229,6 @@
     return decision;
   }
 
-  /** Remember the parsed text of each file uploaded on this page. */
-  function recordFileBaselines(base, files) {
-    files.forEach(function (pf) {
-      if (!pf.hash) return;
-      sendToBg({
-        type: 'RECORD_SEEN', scope: base.scope, hash: pf.hash, text: pf.text,
-        siteId: base.siteId, siteName: base.siteName,
-        conversationId: base.conversationId, kind: 'file', fileName: pf.name
-      });
-    });
-  }
-
   /** Handle a network request decision requested by inject.js. */
   async function handleIntercept(data) {
     const result = { __dsr: true, type: 'DSR_FETCH_RESULT', id: data.id, action: 'pass' };
@@ -354,94 +348,120 @@
     if (result.action === 'pass' && base.siteId === 'deepseek') result._cachePrompt = prompt;
   }
 
-  /** Parse one File into {name, text, hash}; never throws. */
-  function parseUpload(file) {
-    if (!PARSER || !PARSER.isSupported(file.name)) return Promise.resolve(null);
-    return PARSER.parseFile(file, {
-      workerSrc: chrome.runtime.getURL('vendor/pdf.worker.min.js')
-    }).then(function (parsed) {
-      const text = (parsed && parsed.text) || '';
-      if (!text.trim()) return null;
-      return sha256(text).then(function (hash) {
-        return { name: file.name, text: text, hash: hash };
-      }, function () {
-        return { name: file.name, text: text, hash: '' };
-      });
-    }).catch(function () { return null; });
+  /**
+   * Stable, content-free identity for a picked file: name + byte size +
+   * lastModified. This is enough to recognise "the same file picked again"
+   * in milliseconds — no PDF/DOCX parsing, so no delay and nothing is held.
+   */
+  function fileKey(file) {
+    return 'fk:' + (file && file.name || '') + '|' + (file && file.size || 0) + '|' + (file && file.lastModified || 0);
+  }
+
+  function sameFile(a, b) {
+    return !!(a && b && a.name === b.name && a.size === b.size && a.lastModified === b.lastModified);
   }
 
   /**
-   * Upload-time decision (called by the gate while the site's event is held).
-   * Returns true to let the files through, false to cancel the upload.
+   * Cancel = act as if the file was never picked. We only touch the specific
+   * file input that produced this batch: clear its value and fire a native
+   * change so the site's own handler drops the attachment. The typed message
+   * and any other attachments are never touched, and the page is never
+   * reloaded. Best effort by design — if a site ignores it, the file simply
+   * stays, which is still safer than breaking the whole upload.
    */
-  async function decideUpload(files) {
-    if (!settings.enabled || !SITES || !SITES.looksLikeChat() || !PARSER) return true;
-    if (!files || !files.length) return true;
+  function removePickedFiles(input, picked) {
+    if (!input) return;
+    try {
+      var current = Array.prototype.slice.call(input.files || []);
+      // If the picker now holds other files too, leave everything alone rather
+      // than risk wiping files the user did not ask to remove.
+      var onlyPicked = current.length > 0 && current.every(function (f) {
+        return picked.some(function (p) { return sameFile(f, p); });
+      });
+      if (!onlyPicked) return;
+      input.value = '';
+      var ev = new Event('change', { bubbles: true, composed: true });
+      input.dispatchEvent(ev);
+      var iev = new Event('input', { bubbles: true, composed: true });
+      input.dispatchEvent(iev);
+    } catch (e) { /* never let cleanup break the page */ }
+  }
+
+  function recordFileBaseline(base, file, key) {
+    sendToBg({
+      type: 'RECORD_SEEN', scope: base.scope, hash: key, text: (file && file.name) || '',
+      siteId: base.siteId, siteName: base.siteName,
+      conversationId: base.conversationId, kind: 'file', fileName: (file && file.name) || ''
+    });
+  }
+
+  /**
+   * Upload observer callback — FIRE AND FORGET. The site has already received
+   * the file; nothing here may block, hold or re-dispatch its event.
+   * Duplicate check uses the metadata key (instant), then asks the user.
+   */
+  async function observeUpload(files, meta) {
+    if (!settings.enabled || !SITES || !SITES.looksLikeChat()) return;
+    if (!files || !files.length) return;
 
     const base = ctx();
-    const parsed = [];
-    for (const file of files) {
-      const pf = await parseUpload(file);
-      if (pf) parsed.push(pf);
-    }
-    if (!parsed.length) return true; // nothing parseable: let it through
+    const input = meta && meta.input;
+    const picked = Array.prototype.slice.call(files);
 
-    // STEP 1 — reuse a decision already made for this exact content.
-    // One picker action fires input+change and frameworks re-dispatch again;
-    // all of those carry the same text, so they must share one decision.
-    for (const pf of parsed) {
-      const prior = remembered(pf.text);
-      if (prior) return prior !== 'cancel';
-    }
+    // Prune the short de-dupe window so it never grows without bound.
+    const now0 = Date.now();
+    recentUploads.forEach(function (at, k) {
+      if (now0 - at > UPLOAD_DEDUPE_MS) recentUploads.delete(k);
+    });
 
-    // STEP 2 — baseline lookup: has a ≥90% similar file been seen in this chat?
-    let hit = null;
-    for (const pf of parsed) {
-      const dup = await sendToBg({
-        type: 'FIND_DUPLICATE', scope: base.scope, text: pf.text, hash: pf.hash, kind: 'file'
+    for (const file of picked) {
+      const key = fileKey(file);
+      // Only collapse events from the SAME picker action (input+change and
+      // framework re-dispatch within 1.5s). A genuine second upload later must
+      // still reach the duplicate check and open the dialog.
+      const last = recentUploads.get(key);
+      if (last && Date.now() - last < UPLOAD_DEDUPE_MS) continue;
+      recentUploads.set(key, Date.now());
+
+      let dup;
+      try {
+        dup = await sendToBg({
+          type: 'FIND_DUPLICATE', scope: base.scope, text: '', hash: key, kind: 'file'
+        });
+      } catch (e) { dup = null; }
+
+      if (!dup || !dup.ok || !dup.hit) {
+        recordFileBaseline(base, file, key);
+        continue;
+      }
+
+      const decision = await askDuplicate({
+        kind: 'file',
+        title: T('hitTitleFile'),
+        desc: T('uploadDesc'),
+        preview: (dup.entry && dup.entry.preview) || (dup.entry && dup.entry.prompt) || file.name,
+        primaryText: T('btnUploadContinue'),
+        primaryAction: 'continue',
+        ghostText: T('btnUploadCancel'),
+        ghostAction: 'cancel',
+        score: dup.exact ? 1 : (dup.score || 0),
+        exact: !!dup.exact,
+        fileName: file.name
       });
-      if (dup.ok && dup.hit) {
-        hit = { pf: pf, entry: dup.entry, score: dup.exact ? 1 : (dup.score || 0), exact: !!dup.exact };
-        break;
+
+      rememberDecision({
+        scope: base.scope, siteId: base.siteId, siteName: base.siteName,
+        conversationId: base.conversationId, kind: 'file', decision: decision,
+        score: dup.exact ? 1 : (dup.score || 0), fileName: file.name,
+        text: file.name, tokens: 0
+      });
+
+      if (decision === 'cancel') {
+        removePickedFiles(input, picked);
+      } else {
+        recordFileBaseline(base, file, key);
       }
     }
-
-    if (!hit) {
-      recordFileBaselines(base, parsed);
-      // Remember "pass" so a re-dispatch of this same file is not compared
-      // against the baseline we just wrote (that self-match caused the loop).
-      parsed.forEach(function (pf) { remember(pf.text, 'continue'); });
-      return true;
-    }
-
-    const names = parsed.map(function (p) { return p.name; }).join('、');
-    const decision = await askDuplicate({
-      kind: 'file',
-      title: T('hitTitleFile'),
-      desc: T('uploadDesc'),
-      preview: hit.entry.preview || names,
-      primaryText: T('btnUploadContinue'),
-      primaryAction: 'continue',
-      ghostText: T('btnUploadCancel'),
-      ghostAction: 'cancel',
-      score: hit.score,
-      exact: hit.exact,
-      fileName: hit.pf.name
-    });
-
-    rememberDecision({
-      scope: base.scope, siteId: base.siteId, siteName: base.siteName,
-      conversationId: base.conversationId, kind: 'file', decision: decision,
-      score: hit.score, fileName: hit.pf.name, text: hit.pf.text, tokens: 0
-    });
-
-    // STEP 3 — write the decision for every file in this batch, so the
-    // framework's follow-up events reuse it instead of reopening the dialog.
-    parsed.forEach(function (pf) { remember(pf.text, decision === 'cancel' ? 'cancel' : 'continue'); });
-
-    if (decision === 'cancel') return false;
-    recordFileBaselines(base, parsed);
-    return true;
   }
 
   chrome.runtime.sendMessage({ type: 'GET_STATE' }, function (resp) {
@@ -482,10 +502,11 @@
     }
   });
 
-  // Upload-time gate: pause the picker event, decide, then let the page
-  // receive the ORIGINAL files (continue) or nothing at all (cancel).
+  // Upload observer: NEVER holds the site's event. The page always receives
+  // the file immediately; the duplicate check runs afterwards and can only
+  // remove the just-picked file if the user chooses "cancel upload".
   if (GATE && GATE.install) {
-    GATE.install(document, decideUpload, {
+    GATE.install(document, observeUpload, {
       enabled: function () {
         return !!(settings.enabled && SITES && SITES.looksLikeChat());
       }
