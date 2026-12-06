@@ -80,10 +80,15 @@
         settled = true;
         open = false;
         overlay.classList.remove('dsr-in');
+        // Resolve only AFTER the fade-out has finished. Previously the caller
+        // started removing the attachment while the blurred overlay was still
+        // animating; the two transitions overlapped and the page looked like
+        // it shook. Now the sequence is strictly: card fades -> card gone ->
+        // action runs.
         setTimeout(function () {
           if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+          resolve(value);
         }, 160);
-        resolve(value);
       }
 
       overlay.addEventListener('click', function (e) {

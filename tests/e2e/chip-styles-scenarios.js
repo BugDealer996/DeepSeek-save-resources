@@ -87,6 +87,48 @@ async function main() {
     });
   }
 
+  // No-shake safety: no synthetic hover/move events, and scroll offsets stay
+  // put while the chip is removed. This is what made the real page "jitter".
+  await reset('deepseek');
+  await c.eval(`(function(){
+    var probe=document.createElement('div');
+    probe.id='scrollProbe';
+    probe.style.cssText='height:60px;overflow:auto;position:fixed;top:0;left:0;width:50px;z-index:1';
+    probe.innerHTML='<div style="height:600px"></div>';
+    document.body.appendChild(probe);
+    probe.scrollTop=123;
+    window.__scrollProbe=probe;
+    window.__hoverEvents=[];
+    ['pointerover','pointermove','mousemove'].forEach(function(t){
+      document.addEventListener(t,function(){window.__hoverEvents.push(t);},true);
+    });
+    return true;
+  })()`);
+  const shakeContent = 'NO SHAKE baseline content 2026-12-06';
+  await upload('shake.txt', shakeContent);
+  await upload('shake.txt', shakeContent);
+  const shakeDialog = await c.eval(`!!document.querySelector('.dsr-overlay')`);
+  const shakeClick = await clickGhost();
+  const shake = await c.eval(`({
+    scrollTop: window.__scrollProbe.scrollTop,
+    hovers: window.__hoverEvents.length,
+    chips: window.__site.chipNames(),
+    text: document.getElementById('composer').value
+  })`);
+  results.push({
+    id: 'no-shake',
+    name: '叉掉附件不抖动',
+    expect: '无 pointerover/pointermove/mousemove，滚动位置保持 123，正文保留',
+    pass: shakeDialog && shakeClick && shake.hovers === 0 &&
+          shake.scrollTop === 123 && shake.chips.indexOf('shake.txt') < 0 &&
+          shake.text === '请分析这两份报告',
+    data: { shakeDialog, shakeClick, ...shake }
+  });
+  await c.eval(`(function(){
+    var p=document.getElementById('scrollProbe');if(p&&p.parentNode)p.parentNode.removeChild(p);
+    return true;
+  })()`);
+
   // Multi-attachment safety: only the duplicate chip goes away.
   await reset('deepseek');
   await c.eval(`(function(){

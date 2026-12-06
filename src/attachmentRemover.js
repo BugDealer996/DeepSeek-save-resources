@@ -203,7 +203,12 @@
     return out;
   }
 
-  /** A real click is a gesture, not a single event. React libs bind to any of these. */
+  /**
+   * A real click is a gesture, not a single event. React libs bind to any of
+   * pointerdown / mousedown / click. Deliberately NO pointerover/pointermove:
+   * those synthetic hover events make the site repaint on every frame and can
+   * start a text selection underneath the card — the visible "shake".
+   */
   function fireGesture(el) {
     if (!visible(el)) return false;
     var r = el.getBoundingClientRect();
@@ -217,16 +222,39 @@
         el.dispatchEvent(new Ctor(type, init));
       } catch (e) { /* older browsers: ignore */ }
     }
-    if (window.PointerEvent) {
-      fire(PointerEvent, 'pointerover');
-      fire(PointerEvent, 'pointermove');
-      fire(PointerEvent, 'pointerdown');
-    }
+    if (window.PointerEvent) fire(PointerEvent, 'pointerdown');
     fire(MouseEvent, 'mousedown');
     if (window.PointerEvent) fire(PointerEvent, 'pointerup', { buttons: 0 });
     fire(MouseEvent, 'mouseup', { buttons: 0 });
     fire(MouseEvent, 'click', { buttons: 0, detail: 1 });
     return true;
+  }
+
+  /** Remember every scroll offset so removing a chip cannot jump the page. */
+  function captureScroll() {
+    var saved = [];
+    try {
+      var se = document.scrollingElement || document.documentElement;
+      if (se) saved.push({ el: se, top: se.scrollTop });
+      if (document.body) saved.push({ el: document.body, top: document.body.scrollTop });
+      var all = document.querySelectorAll('*');
+      for (var i = 0; i < all.length; i++) {
+        var el = all[i];
+        if (el.scrollTop > 0 && el.scrollHeight > el.clientHeight + 2) {
+          saved.push({ el: el, top: el.scrollTop });
+        }
+      }
+    } catch (e) { /* never break the page */ }
+    return saved;
+  }
+
+  function restoreScroll(saved) {
+    try {
+      for (var i = 0; i < saved.length; i++) {
+        var s = saved[i];
+        if (s.el && s.el.isConnected !== false) s.el.scrollTop = s.top;
+      }
+    } catch (e) { /* never break the page */ }
   }
 
   function stillThere(chip) {
@@ -263,23 +291,32 @@
   async function remove(input, files, meta) {
     if (!files || !files.length) return false;
     var roots = collectRoots(input, meta);
+    var sawChip = false;
     var cleared = false;
+    var savedScroll = null;
 
     for (var attempt = 0; attempt < RETRIES; attempt++) {
       var chips = findChips(files, roots);
       if (!chips.length) {
         // The chip may render a tick after the dialog closes.
-        if (cleared) return true;
+        if (sawChip) { cleared = true; break; }
         await wait(RETRY_MS);
         continue;
       }
+      sawChip = true;
+      if (!savedScroll) savedScroll = captureScroll();
+
       var allGone = true;
       for (var c = 0; c < chips.length; c++) {
         var chip = chips[c].el;
-        var controls = findControls(chip);
+        // Only the two best-scoring controls are ever clicked, and we POLL
+        // for the result instead of firing more gestures. The old loop fired
+        // every candidate in rapid succession, which hit neighbouring
+        // controls (and even the send button) once React had re-rendered.
+        var controls = findControls(chip).slice(0, 2);
         for (var k = 0; k < controls.length && stillThere(chip); k++) {
           fireGesture(controls[k].el);
-          await wait(20);
+          for (var w = 0; w < 8 && stillThere(chip); w++) await wait(30);
         }
         if (stillThere(chip)) allGone = false;
       }
@@ -287,6 +324,13 @@
       await wait(RETRY_MS);
     }
 
+    // The site auto-scrolls its conversation when the composer shrinks. Put
+    // every scroll offset back so the view stays where the user left it.
+    if (savedScroll) {
+      restoreScroll(savedScroll);
+      await wait(60);
+      restoreScroll(savedScroll);
+    }
     resetInputIfSafe(input, files);
     return cleared;
   }
