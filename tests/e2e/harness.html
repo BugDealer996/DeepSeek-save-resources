@@ -8,6 +8,9 @@
   <button id="send">send</button>
   <input type="file" id="plainFile" multiple>
 </div>
+<!-- Real sites hide the file input OUTSIDE the composer. This switch lets a
+     test move it there while the attachment chip stays inside composerBox. -->
+<div id="remotePickerHost" style="display:none"></div>
 <div id="shadowHost"></div>
 <!-- Mimic already-sent messages that QUOTE the same file name and carry
      preview/copy/edit buttons. A correct remover must never click these. -->

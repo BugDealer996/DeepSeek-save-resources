@@ -158,6 +158,38 @@ async function main() {
     data: { similarDialog, similarClick, ...similar }
   });
 
+  // Regression: real DeepSeek hides its file input OUTSIDE the composer.
+  // Anchoring the search on the input's ancestors then finds nothing and the
+  // cancelled attachment survives. The remover must derive the composer from
+  // the visible editor instead.
+  await reset('deepseek');
+  await c.eval(`(function(){
+    var i=document.getElementById('plainFile');
+    document.getElementById('remotePickerHost').appendChild(i);
+    document.getElementById('remotePickerHost').style.display='block';
+    return true;
+  })()`);
+  const remoteContent = 'REMOTE PICKER baseline content 2026-12-06';
+  await upload('remote.txt', remoteContent);
+  await upload('remote.txt', remoteContent);
+  const remoteDialog = await c.eval(`!!document.querySelector('.dsr-overlay')`);
+  const remoteClick = await clickGhost();
+  const remote = await snapshot();
+  results.push({
+    id: 'remote-picker',
+    name: 'file input 在 composer 外时仍能叉掉附件',
+    expect: 'remote.txt 被叉掉，正文保留',
+    pass: remoteDialog && remoteClick && remote.chips.indexOf('remote.txt') < 0 &&
+          remote.removed.indexOf('remote.txt') >= 0 && remote.text === '请分析这两份报告',
+    data: { remoteDialog, remoteClick, ...remote }
+  });
+  await c.eval(`(function(){
+    var i=document.getElementById('plainFile');
+    document.getElementById('composerBox').appendChild(i);
+    document.getElementById('remotePickerHost').style.display='none';
+    return true;
+  })()`);
+
   // Multi-attachment safety: only the duplicate chip goes away.
   await reset('deepseek');
   await c.eval(`(function(){

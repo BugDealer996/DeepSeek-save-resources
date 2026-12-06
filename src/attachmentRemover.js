@@ -60,11 +60,60 @@
     catch (e) { return []; }
   }
 
+  /** All visible editors, including those inside open shadow roots. */
+  function findEditors() {
+    var out = [];
+    var seenRoot = [];
+    var queue = [document];
+    var guard = 0;
+    while (queue.length && guard++ < 40) {
+      var scope = queue.shift();
+      if (seenRoot.indexOf(scope) >= 0) continue;
+      seenRoot.push(scope);
+      var editors;
+      try { editors = scope.querySelectorAll('textarea,[contenteditable],[role="textbox"]'); }
+      catch (e) { editors = []; }
+      for (var i = 0; i < editors.length; i++) {
+        var r = editors[i].getBoundingClientRect ? editors[i].getBoundingClientRect() : null;
+        if (r && r.width > 0 && r.height > 0) out.push(editors[i]);
+      }
+      var all = elementsIn(scope);
+      for (var j = 0; j < all.length; j++) {
+        if (all[j].shadowRoot && seenRoot.indexOf(all[j].shadowRoot) < 0) {
+          queue.push(all[j].shadowRoot);
+        }
+      }
+    }
+    return out;
+  }
+
   /**
-   * The composer is the smallest ancestor of the picker that holds an editor
-   * or a send button. Only this subtree (plus its shadow roots) is eligible.
+   * Walk up from a visible editor to the smallest container that also holds a
+   * send button / toolbar. This is derived from the EDITOR, never from the
+   * hidden file input — real sites put that input anywhere in the DOM.
    */
-  function findComposer(input, meta) {
+  function composerFromEditor(editor) {
+    var node = editor;
+    var guard = 0;
+    var best = null;
+    var bestArea = Infinity;
+    while (node && guard++ < 12) {
+      node = node.parentNode || node.host;
+      if (!node || !node.querySelectorAll || node === document.body || node === document.documentElement) continue;
+      var r = node.getBoundingClientRect ? node.getBoundingClientRect() : null;
+      if (!r || r.height <= 0 || r.height > 460) continue;
+      var area = r.width * r.height;
+      if (area >= bestArea) continue;
+      if (node.querySelector && node.querySelector('button,[role="button"]')) {
+        best = node;
+        bestArea = area;
+      }
+    }
+    return best;
+  }
+
+  /** Fallback only: the picker's own ancestor, when it happens to be the composer. */
+  function composerFromInput(input, meta) {
     var node = input || (meta && meta.target);
     var guard = 0;
     var best = null;
@@ -76,8 +125,7 @@
       if (!r || r.height <= 0 || r.height > 460) continue;
       var area = r.width * r.height;
       if (area >= bestArea) continue;
-      if (node.querySelector && (node.querySelector('textarea,[contenteditable],[role="textbox"]') ||
-          node.querySelector('button,[role="button"]'))) {
+      if (node.querySelector && node.querySelector('textarea,[contenteditable],[role="textbox"],button,[role="button"]')) {
         best = node;
         bestArea = area;
       }
@@ -93,15 +141,15 @@
       seen.push(r);
       out.push({ root: r, rank: rank });
     }
-    var composer = findComposer(input, meta);
-    push(composer, 0);
-    // An input inside a shadow root is fine; the document root is NOT —
-    // scanning it is what reached already-sent messages and opened previews.
-    if (input && input.getRootNode) {
-      var ir = input.getRootNode();
-      if (ir && ir !== document) push(ir, 1);
-    }
-    var queue = composer ? [composer] : [];
+    // Primary: derive the composer from the VISIBLE EDITOR. The hidden file
+    // input lives elsewhere on real sites and cannot be trusted as an anchor.
+    findEditors().forEach(function (editor) {
+      push(composerFromEditor(editor), 0);
+    });
+    // Secondary: the input's own chain, in case it really is the composer.
+    push(composerFromInput(input, meta), 1);
+    // Nested shadow roots inside every chosen composer.
+    var queue = out.map(function (e) { return e.root; });
     var guard = 0;
     while (queue.length && guard++ < 20) {
       var scope = queue.shift();
@@ -136,18 +184,23 @@
     return normalize(parts.join(' '));
   }
 
-  function tokenIn(hay, token) {
+  function tokenIn(hay, token, file) {
     var at = hay.indexOf(token);
     if (at < 0) return 0;
-    // A stem match must not be followed by a different extension, otherwise
-    // report.docx would match report.pdf in an already-sent message.
-    var after = hay.charAt(at + token.length);
-    if (after === '.') return 0;
+    // A stem match must only be followed by the SAME extension (or end / a
+    // truncation marker). "CW2_watermark.txt" must not match ".ipynb".
+    var isStem = file && normalize(file.name).replace(/\.[^.]+$/, '') === token;
+    if (isStem) {
+      var after = hay.slice(at + token.length, at + token.length + 16);
+      var ext = (file.name.match(/\.[^.]+$/) || [''])[0];
+      var m = after.match(/^\.[a-z0-9]+/i);
+      if (m && normalize(m[0]) !== normalize(ext)) return 0;
+    }
     return token.length;
   }
 
   /** A chip is a COMPACT box whose text is (mostly) the full file name. */
-  function chipScore(el, tokens) {
+  function chipScore(el, tokens, file) {
     if (!visible(el)) return 0;
     var r = el.getBoundingClientRect();
     if (r.width > 560 || r.height > 90) return 0;
@@ -158,7 +211,7 @@
     var best = 0;
     for (var i = 0; i < tokens.length; i++) {
       if (!tokens[i]) continue;
-      var n = tokenIn(hay, tokens[i]);
+      var n = tokenIn(hay, tokens[i], file);
       if (n > best) best = n;
     }
     return best;
@@ -209,7 +262,6 @@
    * a compact chip holding one of the cancelled files, inside the composer.
    */
   function findTargets(files, roots) {
-    var tokens = nameTokens(files);
     var found = [];
     var seenControl = [];
     roots.forEach(function (entry) {
@@ -217,14 +269,21 @@
       for (var i = 0; i < list.length && found.length < MAX_SCAN; i++) {
         var el = list[i];
         if (!maybeControl(el)) continue;
-        var node = el.parentElement || el.parentNode;
-        var chip = null;
-        var bestScore = 0;
-        for (var d = 0; d < 4 && node && node.nodeType === 1; d++) {
-          var s = chipScore(node, tokens);
-          if (s > bestScore) { bestScore = s; chip = node; }
-          node = node.parentElement;
+        // Score the surrounding chip against EACH cancelled file, because the
+        // same stem with a different extension must not cross-match.
+        var bestChip = null;
+        var bestChipScore = 0;
+        for (var f = 0; f < files.length; f++) {
+          var file = files[f];
+          var tokens = nameTokens([file]);
+          var node = el.parentElement || el.parentNode;
+          for (var d = 0; d < 4 && node && node.nodeType === 1; d++) {
+            var s = chipScore(node, tokens, file);
+            if (s > bestChipScore) { bestChipScore = s; bestChip = node; }
+            node = node.parentElement;
+          }
         }
+        var chip = bestChip;
         if (!chip) continue;
         var score = controlScore(el, chip);
         if (score <= 0 || seenControl.indexOf(el) >= 0) continue;
