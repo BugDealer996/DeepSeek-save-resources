@@ -264,6 +264,29 @@ test('hard reset saves unsent text and restores it after reload', async () => {
   assert.equal(after.store.has(ATT.RESET_KEY), false, 'restore marker is consumed once');
 });
 
+test('a chat message mentioning the filename is never deleted as a chip', async () => {
+  class FakeEvent { constructor(type, init) { this.type = type; this.init = init || {}; } }
+  const file = { name: 'report.pdf', size: 1234 };
+  const input = new El({ tagName: 'INPUT', type: 'file', files: [file] });
+  const codeBlock = new El({ tagName: 'PRE', textContent: 'please read report.pdf first' });
+  const body = new El({ tagName: 'BODY', children: [input, codeBlock] });
+  const doc = {
+    body,
+    defaultView: { Event: FakeEvent, MouseEvent: FakeEvent },
+    elementFromPoint() { return null; },
+    querySelectorAll(sel) {
+      if (sel === 'input[type="file"]') return [input];
+      if (sel === 'body *') return [input, codeBlock];
+      return [];
+    }
+  };
+
+  ATT.removeAttachment(file, input, doc);
+  await new Promise(resolve => setTimeout(resolve, 350));
+
+  assert.equal(body.children.indexOf(codeBlock), 1, 'conversation text mentioning the filename must survive');
+});
+
 test('page reset is used when the site never accepts the removal click', async () => {
   class FakeEvent { constructor(type, init) { this.type = type; this.init = init || {}; } }
   const file = { name: 'unknown-file.bin', size: 99 };

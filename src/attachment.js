@@ -147,6 +147,11 @@
       var tr = null;
       try { tr = target.getBoundingClientRect ? target.getBoundingClientRect() : null; } catch (e) { /* ignore */ }
       if (tr && (tr.width > 60 || tr.height > 60)) return false;
+      // Never click a labelled/text affordance (preview, download, filename).
+      // Only an unlabelled icon, a real remove control, or the chip itself
+      // (X drawn with a CSS pseudo-element) can be the remove affordance.
+      var txt = String(target.textContent || '').trim();
+      if (txt && !isRemoveControl(target)) return false;
     }
     return dispatchClick(target, doc, x, y);
   }
@@ -167,19 +172,36 @@
     return false;
   }
 
+  /**
+   * A filename can also appear in a chat message or a code block. Deleting or
+   * clicking such an element would corrupt the page, so only treat it as an
+   * attachment chip when it also has an X, a file size, or a file-ish class.
+   */
+  function looksLikeChip(el, keys) {
+    if (isOurModal(el)) return false;
+    if (!matchesName(el.textContent, keys)) return false;
+    if (el.isConnected === false) return false;
+    var r = null;
+    try { r = el.getBoundingClientRect ? el.getBoundingClientRect() : null; } catch (e) { /* ignore */ }
+    if (r && (r.width > 520 || r.height > 100)) return false;
+
+    var text = String(el.textContent || '');
+    if (/\b\d+(?:\.\d+)?\s*(?:B|KB|MB|GB)\b/i.test(text)) return true;
+
+    var cls = String(el.getAttribute && (el.getAttribute('class') || '') + ' ' +
+      (el.getAttribute('data-testid') || '') + ' ' + (el.getAttribute('role') || '') || '');
+    if (/attach|upload|file|chip|document|attachment/i.test(cls)) return true;
+
+    var kids = Array.prototype.slice.call(el.querySelectorAll ? el.querySelectorAll('*') : []);
+    return kids.some(isRemoveControl);
+  }
+
   function findChips(file, doc) {
     var keys = nameKeys(file);
     if (!keys.length || !doc || typeof doc.querySelectorAll !== 'function') return [];
     var all = Array.prototype.slice.call(doc.querySelectorAll('body *'));
-    return all.filter(function (el) {
-      if (isOurModal(el)) return false;
-      if (!matchesName(el.textContent, keys)) return false;
-      if (el.isConnected === false) return false;
-      var r = null;
-      try { r = el.getBoundingClientRect ? el.getBoundingClientRect() : null; } catch (e) { /* ignore */ }
-      if (r && (r.width > 520 || r.height > 100)) return false;
-      return true;
-    }).sort(function (a, b) { return depth(b, doc.body) - depth(a, doc.body); });
+    return all.filter(function (el) { return looksLikeChip(el, keys); })
+      .sort(function (a, b) { return depth(b, doc.body) - depth(a, doc.body); });
   }
 
   /** Delete any still-visible chip immediately (visual cleanup only). */
@@ -270,10 +292,10 @@
       }
       var view = (typeof document !== 'undefined' && document.defaultView) || {};
       var E = view.Event || (typeof Event !== 'undefined' ? Event : null);
-      if (E) {
-        el.dispatchEvent(new E('input', { bubbles: true }));
-        el.dispatchEvent(new E('change', { bubbles: true }));
-      }
+      // Only `input` is needed for React/Vue-style controlled editors.
+      // A synthetic `change` can trigger site-specific validation or blur
+      // handlers and make the restored page behave oddly.
+      if (E) el.dispatchEvent(new E('input', { bubbles: true }));
       return true;
     } catch (e) { return false; }
   }
