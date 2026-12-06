@@ -11,6 +11,7 @@
   const SIM = window.DSR_SIMILARITY;
   const SITES = window.DSR_SITES;
   const PARSER = window.AITidyFileParser;
+  const REMOVER = window.DSR_ATTACHMENT;
   const LANG = (window.DSR_I18N && window.DSR_I18N.lang) || 'en';
 
   let settings = {
@@ -399,7 +400,13 @@
         preview: dup.entry.preview || file.name
       });
       if (decision === 'cancel') {
-        try { input.value = ''; } catch (e) { /* ignore */ }
+        // 用户选择「取消/不问了」：把刚加进来的附件也从当前页面叉掉。
+        // 只操作本页 DOM 和 file input；站点若已自行上传到它自己的服务器，
+        // 插件无法撤销那一步，这里只保证输入框和附件列表恢复干净。
+        try {
+          if (REMOVER && REMOVER.removeAttachment) REMOVER.removeAttachment(file, input);
+          else { try { input.value = ''; } catch (e) { /* ignore */ } }
+        } catch (e) { /* 撤回失败不能影响插件其它功能 */ }
       }
     }
   }

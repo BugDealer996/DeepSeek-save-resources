@@ -6,8 +6,48 @@
 (function (root) {
   'use strict';
 
+  var CN_DIGITS = {
+    '零': 0, '〇': 0, '一': 1, '二': 2, '两': 2, '三': 3, '四': 4,
+    '五': 5, '六': 6, '七': 7, '八': 8, '九': 9
+  };
+  var CN_NUM_RE = /[零〇一二两三四五六七八九十百千万亿]+/g;
+
+  /** 把连续汉字数字转成阿拉伯数字，仅用于查重，不用于改写发送请求。 */
+  function cnRunToArabic(run) {
+    if (!run) return run;
+    var digitOnly = /^[零〇一二两三四五六七八九]+$/.test(run);
+    if (digitOnly && run.length > 1) {
+      return run.split('').map(function (c) { return String(CN_DIGITS[c]); }).join('');
+    }
+    var total = 0;
+    var section = 0;
+    var number = 0;
+    for (var i = 0; i < run.length; i += 1) {
+      var c = run.charAt(i);
+      if (CN_DIGITS[c] !== undefined) {
+        number = CN_DIGITS[c];
+      } else if (c === '十' || c === '百' || c === '千') {
+        var unit = c === '十' ? 10 : (c === '百' ? 100 : 1000);
+        section += (number || 1) * unit;
+        number = 0;
+      } else if (c === '万' || c === '亿') {
+        var big = c === '万' ? 10000 : 100000000;
+        total += (section + number) * big;
+        section = 0;
+        number = 0;
+      }
+    }
+    return String(total + section + number);
+  }
+
+  function canonicalizeNumerals(text) {
+    return String(text || '').replace(CN_NUM_RE, function (run) {
+      return cnRunToArabic(run);
+    });
+  }
+
   function normalize(text) {
-    return String(text || '')
+    return canonicalizeNumerals(text)
       .toLowerCase()
       .replace(/[\s\u3000]+/g, ' ')
       .replace(/[，。！？、；：""''《》（）\[\]{}<>,.!?;:'"\/\\|~`@#$%^&*+=_-]/g, ' ')
@@ -131,7 +171,7 @@
 
   /** 提取核心特征：数字序列（强特征）+ 清洗后剩下的中文/英文实义字。 */
   function coreFeatures(text) {
-    var raw = String(text || '');
+    var raw = canonicalizeNumerals(String(text || ''));
     var numbers = raw.match(/\d+/g) || [];
     var cleaned = cleanNoise(raw);
     var tokens = Object.create(null);
@@ -247,6 +287,7 @@
 
   var api = {
     similarity: similarity, findSimilar: findSimilar, normalize: normalize,
+    canonicalizeNumerals: canonicalizeNumerals,
     cleanNoise: cleanNoise, signature: signature,
     coreMatch: coreMatch, findCoreMatch: findCoreMatch,
     optimizeForSend: optimizeForSend

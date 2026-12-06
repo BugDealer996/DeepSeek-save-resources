@@ -82,3 +82,24 @@ test('rephrased questions with filler are still caught after cleaning', () => {
   assert.ok(sim.coreMatch('你好，请问1+1等于几？谢谢', '1+1等于几吗') >= 0.9);
   assert.ok(sim.coreMatch('你能告诉我吗 1+2等于几', '你好，1+2等于几') >= 0.9);
 });
+
+test('Chinese numerals are canonicalized to Arabic digits for comparison only', () => {
+  assert.equal(sim.canonicalizeNumerals('一加一等于几'), '1加1等于几');
+  assert.equal(sim.canonicalizeNumerals('二十三'), '23');
+  assert.equal(sim.canonicalizeNumerals('二〇二六'), '2026');
+  assert.equal(sim.canonicalizeNumerals('十一'), '11');
+  // 替换只发生在查重函数里，导出给发送优化的文本不会被改写。
+  assert.equal(sim.optimizeForSend('你好，请问一加一等于几？谢谢'), '一加一等于几');
+});
+
+test('core match catches Arabic digits written as Chinese numerals', () => {
+  assert.ok(sim.coreMatch('1+1等于几', '一加一等于几') >= 0.9);
+  assert.ok(sim.coreMatch('告诉我1+1等于几', '我想知道一加一等于几') >= 0.9);
+  const entries = [{ prompt: '1+1等于几' }];
+  assert.equal(sim.findCoreMatch('一加一等于几', entries, 0.9).entry, entries[0]);
+});
+
+test('different Chinese numerals are not treated as a duplicate', () => {
+  assert.ok(sim.coreMatch('1+1等于几', '一加二等于几') < 0.9);
+  assert.ok(sim.coreMatch('2026年', '二〇二五年') < 0.9);
+});
