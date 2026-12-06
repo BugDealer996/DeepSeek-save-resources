@@ -25,3 +25,33 @@ test('signature keeps a compact fingerprint, not the full text', () => {
   assert.equal(sig.text.length, 1600);
   assert.equal(sig.len, 5000);
 });
+
+test('similarity stays within 0..1 even when features repeat heavily', () => {
+  const repeated = 'word '.repeat(500);
+  const score = sim.similarity(repeated, repeated);
+  assert.ok(score >= 0 && score <= 1, 'score=' + score);
+  assert.ok(score >= 0.9, 'identical text must score >= 0.9, got ' + score);
+});
+
+test('a long document compared with its own equal-length fingerprint reaches 90%', () => {
+  const doc = Array.from({ length: 400 }, (_, i) =>
+    'Section ' + i + ' discusses machine learning and data cleaning.'
+  ).join('\n');
+  const fp = sim.signature(doc, 1600).text;
+  assert.ok(sim.similarity(fp, fp) >= 0.9);
+});
+
+test('documents sharing only a long cover page stay below 90%', () => {
+  const cover = 'Coursework 2026 Student ID 269368 Word Count '.repeat(30);
+  const a = cover + '\n' + 'Alpha discussion of neural networks and gradients. '.repeat(200);
+  const b = cover + '\n' + 'Beta discussion of database indexes and joins. '.repeat(200);
+  const score = sim.similarity(sim.signature(a, 1600).text, sim.signature(b, 1600).text);
+  assert.ok(score < 0.9, 'different bodies must not be treated as duplicates, got ' + score);
+});
+
+test('signature samples head, middle and tail of long text', () => {
+  const body = Array.from({ length: 300 }, (_, i) => 'block' + i).join(' ');
+  const sig = sim.signature(body, 1600);
+  assert.ok(sig.text.startsWith('block0'));
+  assert.ok(sig.text.endsWith('block299'));
+});

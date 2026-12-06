@@ -27,6 +27,7 @@ const DEFAULT_STATS = {
 
 const MAX_CACHE_ENTRIES = 500;
 const MAX_HISTORY_ENTRIES = 100;
+const MAX_SEEN_ENTRIES = 200;
 const DUPLICATE_THRESHOLD = 0.9;
 
 function storageGet(keys) {
@@ -51,12 +52,23 @@ async function getHistory() {
   const { dsr_history } = await storageGet('dsr_history');
   return Array.isArray(dsr_history) ? dsr_history : [];
 }
+async function getSeen() {
+  const { dsr_seen } = await storageGet('dsr_seen');
+  return dsr_seen && typeof dsr_seen === 'object' ? dsr_seen : {};
+}
 
 async function trimCache(cache) {
   const entries = Object.entries(cache);
   if (entries.length <= MAX_CACHE_ENTRIES) return cache;
   entries.sort((a, b) => (a[1].createdAt || 0) - (b[1].createdAt || 0));
   return Object.fromEntries(entries.slice(entries.length - MAX_CACHE_ENTRIES));
+}
+
+async function trimSeen(seen) {
+  const entries = Object.entries(seen);
+  if (entries.length <= MAX_SEEN_ENTRIES) return seen;
+  entries.sort((a, b) => (a[1].at || 0) - (b[1].at || 0));
+  return Object.fromEntries(entries.slice(entries.length - MAX_SEEN_ENTRIES));
 }
 
 function scopeOf(entry, msgScope) {
@@ -150,16 +162,59 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         }
         case 'FIND_DUPLICATE': {
-          const history = await getHistory();
-          const scoped = history.filter(function (h) { return h.scope === msg.scope; });
+          const [seen, history] = await Promise.all([getSeen(), getHistory()]);
           const text = String(msg.text || '');
+          const hash = String(msg.hash || '');
           const sim = self.DSR_SIMILARITY || null;
+
+          // 1) 完整文本 SHA-256：完全相同直接命中，不受指纹截断影响。
+          const exact = hash && seen[hash] && seen[hash].scope === msg.scope ? seen[hash] : null;
+          if (exact) {
+            sendResponse({ ok: true, hit: true, exact: true, entry: exact, score: 1 });
+            break;
+          }
+
+          // 2) 等长采样指纹：当前文本与历史指纹都压到同一长度再比，
+          //    避免长 PDF 全文 vs 1600 字截断指纹被长度惩罚压到接近 0。
+          const probe = sim && sim.signature ? sim.signature(text, 1600).text : text;
+          const scopedSeen = Object.values(seen).filter(function (h) { return h.scope === msg.scope; });
+          const scopedHistory = history.filter(function (h) { return h.scope === msg.scope; });
           let best = null, score = 0;
-          if (sim && text) {
-            const r = sim.findSimilar(sim.normalize(text), scoped, DUPLICATE_THRESHOLD);
+          if (sim && probe) {
+            const r = sim.findSimilar(probe, scopedSeen.concat(scopedHistory), DUPLICATE_THRESHOLD);
             best = r.entry; score = r.score;
           }
-          sendResponse({ ok: true, hit: !!best, entry: best, score });
+          sendResponse({ ok: true, hit: !!best, exact: false, entry: best, score });
+          break;
+        }
+        case 'RECORD_SEEN': {
+          // 正常发送的内容也要留下查重基线；只存哈希 + 采样指纹 + 精简元数据，
+          // 不存原文。和「拦截历史」分开，popup 仍只展示真正拦截过的记录。
+          const seen = await getSeen();
+          const text = String(msg.text || '');
+          const hash = String(msg.hash || '');
+          if (hash && text) {
+            const sim = self.DSR_SIMILARITY || null;
+            const fp = sim && sim.signature
+              ? sim.signature(text, 1600)
+              : { text: text.toLowerCase().slice(0, 1600), len: text.length };
+            seen[hash] = {
+              hash: hash,
+              fingerprint: fp,
+              prompt: text.slice(0, 160),
+              preview: text.length > 80 ? text.slice(0, 80) + '…' : text,
+              scope: msg.scope || '',
+              siteId: msg.siteId || '',
+              siteName: msg.siteName || '',
+              conversationId: msg.conversationId || '',
+              kind: msg.kind || 'prompt',
+              fileName: msg.fileName || '',
+              at: Date.now(),
+              tokens: msg.tokens || 0
+            };
+            await storageSet({ dsr_seen: await trimSeen(seen) });
+          }
+          sendResponse({ ok: true });
           break;
         }
         case 'CACHE_SAVE': {
@@ -181,7 +236,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         }
         case 'CACHE_CLEAR': {
-          await storageSet({ dsr_cache: {}, dsr_stats: DEFAULT_STATS, dsr_history: [] });
+          await storageSet({ dsr_cache: {}, dsr_seen: {}, dsr_stats: DEFAULT_STATS, dsr_history: [] });
           sendResponse({ ok: true });
           break;
         }

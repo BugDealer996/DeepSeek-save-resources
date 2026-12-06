@@ -181,7 +181,9 @@
     const key = allowKey(text);
     if (!key) return false;
     const at = allowed.get(key);
-    return !!at && Date.now() - at < 5 * 60 * 1000;
+    // 只用来挡住同一次发送里 fetch/XHR 双通道重复弹窗。
+    // 之前 5 分钟的豁免会让用户短时间内再次发送相同内容也不拦截。
+    return !!at && Date.now() - at < 2 * 1000;
   }
 
   function allow(text) {
@@ -245,11 +247,19 @@
       if (lookup.ok && lookup.hit && lookup.entry) exactHit = lookup.entry;
     }
 
-    const duplicate = await sendToBg({ type: 'FIND_DUPLICATE', scope: base.scope, text: prompt });
+    const duplicate = await sendToBg({ type: 'FIND_DUPLICATE', scope: base.scope, text: prompt, hash: hash });
     const similarHit = duplicate.ok && duplicate.hit ? duplicate.entry : null;
-    const score = duplicate.score || 0;
+    const score = duplicate.exact ? 1 : (duplicate.score || 0);
 
     if (!exactHit && !similarHit) {
+      // 关键：正常发送也要留下查重基线，否则第二次发送时永远查不到第一次。
+      if (hash) {
+        sendToBg({
+          type: 'RECORD_SEEN', scope: base.scope, hash: hash, text: prompt,
+          siteId: base.siteId, siteName: base.siteName,
+          conversationId: base.conversationId, kind: 'prompt'
+        });
+      }
       window.postMessage(result, '*');
       return;
     }
@@ -259,8 +269,8 @@
       id: data.id,
       kind: 'prompt',
       entry: entry,
-      score: exactHit ? 1 : score,
-      exact: !!exactHit,
+      score: score,
+      exact: !!exactHit || !!duplicate.exact,
       canUseCache: !!exactHit,
       preview: entry.preview || (entry.prompt || '').slice(0, 120),
       tokens: entry.tokens || 0
@@ -301,15 +311,27 @@
       if (!text.trim()) continue;
       if (isAllowed(text)) continue;
       const base = ctx();
-      const dup = await sendToBg({ type: 'FIND_DUPLICATE', scope: base.scope, text: text });
-      if (!dup.ok || !dup.hit) continue;
+      let hash = '';
+      try { hash = await sha256(text); } catch (e) { /* ignore */ }
+      const dup = await sendToBg({ type: 'FIND_DUPLICATE', scope: base.scope, text: text, hash: hash });
+      if (!dup.ok || !dup.hit) {
+        // 第一次上传的文件必须进查重索引，第二次相同文件才能命中。
+        if (hash) {
+          sendToBg({
+            type: 'RECORD_SEEN', scope: base.scope, hash: hash, text: text,
+            siteId: base.siteId, siteName: base.siteName,
+            conversationId: base.conversationId, kind: 'file', fileName: file.name
+          });
+        }
+        continue;
+      }
 
       const decision = await handleDuplicate(text, {
         id: null,
         kind: 'file',
         entry: dup.entry,
-        score: dup.score,
-        exact: false,
+        score: dup.exact ? 1 : (dup.score || 0),
+        exact: !!dup.exact,
         canUseCache: false,
         fileName: file.name,
         preview: dup.entry.preview || file.name
@@ -361,6 +383,12 @@
   document.addEventListener('change', function (e) {
     const input = e.target;
     if (input && input.tagName === 'INPUT' && input.type === 'file') handleFiles(input);
+  }, true);
+
+  // 拖拽上传不经过 <input type=file> 的 change 事件。
+  document.addEventListener('drop', function (e) {
+    const dt = e.dataTransfer;
+    if (dt && dt.files && dt.files.length) handleFiles({ files: dt.files, value: '' });
   }, true);
 
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
